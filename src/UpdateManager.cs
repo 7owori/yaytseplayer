@@ -28,7 +28,7 @@ namespace YaytsePlayer
     /// </summary>
     public sealed class UpdateManager : IDisposable
     {
-        public const string AppVersion = "1.4.0";
+        public const string AppVersion = "1.4.1";
         public const string Repo = "7owori/yaytseplayer";
         private const string LatestReleaseApi = "https://api.github.com/repos/" + Repo + "/releases/latest";
 
@@ -477,7 +477,9 @@ namespace YaytsePlayer
                 sb.AppendLine("    goto waitloop");
                 sb.AppendLine("  )");
                 sb.AppendLine(")");
+                sb.AppendLine("ping 127.0.0.1 -n 2 >nul");
                 sb.AppendLine("xcopy /E /Y /I /Q \"" + stageDir + "\\*\" \"" + _appDir + "\\\" >nul");
+                sb.AppendLine("if errorlevel 1 (ping 127.0.0.1 -n 2 >nul & xcopy /E /Y /I /Q \"" + stageDir + "\\*\" \"" + _appDir + "\\\" >nul)");
                 if (!string.IsNullOrEmpty(newVer))
                 {
                     sb.AppendLine("reg add \"HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\YaytsePlayer\" /v DisplayVersion /t REG_SZ /d \"" + newVer + "\" /f >nul 2>&1");

@@ -503,14 +503,19 @@ namespace YaytsePlayer
             double clamped;
             lock (_lock)
             {
-                clamped = Math.Round(Math.Max(0.1, Math.Min(8.0, speed)), 1);
+                clamped = Math.Round(Math.Max(0.1, Math.Min(8.0, speed)), 2);
                 CurrentSpeed = clamped;
                 _speedGuardUntil = Environment.TickCount + 350;
                 if (_ctx != IntPtr.Zero)
-                    mpv_set_property_string(_ctx, ToUtf8Z("speed"), ToUtf8Z(clamped.ToString("0.0", CultureInfo.InvariantCulture)));
+                    mpv_set_property_string(_ctx, ToUtf8Z("speed"), ToUtf8Z(clamped.ToString("0.##", CultureInfo.InvariantCulture)));
             }
             if (showOsd)
-                ShowOsd("Скорость: " + clamped.ToString("0.0", CultureInfo.InvariantCulture).Replace('.', ',') + "×", 1300);
+            {
+                string fmt = Math.Abs(clamped * 10 - Math.Round(clamped * 10)) < 0.001
+                    ? clamped.ToString("0.0", CultureInfo.InvariantCulture)
+                    : clamped.ToString("0.00", CultureInfo.InvariantCulture);
+                ShowOsd("Скорость: " + fmt.Replace('.', ',') + "×", 1300);
+            }
             RaiseStateChanged();
             return clamped;
         }

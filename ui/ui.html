@@ -415,17 +415,19 @@ body.uiHidden #controlsWrap{
 
 .cbtn{
   width:32px;height:32px;border-radius:999px;display:grid;place-items:center;flex:none;
-  color:var(--ink);position:relative;overflow:hidden;
+  color:var(--ink);position:relative;
   transition:background .12s,color .12s,transform .08s,box-shadow .12s,width .22s ease,height .22s ease,opacity .2s ease,margin .22s ease;
 }
+#prevBtn,#nextBtn,#shotBtn,#shotsDirBtn{overflow:hidden}
 .cbtn:hover:not(:disabled){background:var(--hover);color:var(--title)}
 .cbtn:active:not(:disabled){transform:scale(.92)}
 .cbtn.on,.cbtn[aria-pressed=true]{color:var(--title);background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge)}
 .cbtn svg{width:17px;height:17px;transition:width .2s ease,height .2s ease}
 .cbtn .miniTag{
-  position:absolute;right:-3px;top:-4px;font:700 8.5px/1 var(--mono);
-  padding:2px 4px;border-radius:999px;background:var(--monoFill);color:var(--monoOnFill);
-  box-shadow:0 1px 4px rgba(0,0,0,.4);
+  position:absolute;right:-5px;top:-6px;z-index:4;pointer-events:none;
+  font:700 8.5px/1 var(--mono);padding:2px 4px;border-radius:999px;
+  background:var(--monoFill);color:var(--monoOnFill);
+  box-shadow:0 2px 6px rgba(0,0,0,.55);
 }
 .capsule .cbtn{width:28px;height:28px}
 .capsule .cbtn svg{width:15px;height:15px}
@@ -463,12 +465,13 @@ body.uiHidden #controlsWrap{
   overflow:hidden;transition:max-width .22s ease,min-width .22s ease,opacity .18s ease;
 }
 
-/* Speed Pill (Monochrome, smoothly collapses presets on narrow widths) */
+/* Speed Pill (Monochrome, smoothly collapses presets on narrow widths + hover custom speed input) */
 .spdStep{
   width:24px;height:26px;border-radius:999px;display:grid;place-items:center;flex:none;
   font:600 14px/1 var(--mono);color:var(--muted);transition:background .1s,color .1s,width .2s ease;
 }
 .spdStep:hover{background:var(--hover);color:var(--title)}
+.spdBox{position:relative;display:inline-flex;align-items:center;flex:none}
 #spdReadout{
   min-width:44px;height:26px;padding:0 7px;border-radius:999px;flex:none;
   font:600 12px/26px var(--mono);text-align:center;color:var(--title);
@@ -476,6 +479,32 @@ body.uiHidden #controlsWrap{
 }
 #spdReadout:hover{background:var(--hover)}
 #spdReadout.modified{background:var(--monoFill);color:var(--monoOnFill)}
+#spdPop{
+  position:absolute;left:50%;bottom:calc(100% + 34px);z-index:35;
+  display:flex;align-items:center;gap:4px;padding:4px 5px 4px 8px;border-radius:999px;
+  background:var(--pop);box-shadow:var(--shadow),var(--edge);
+  opacity:0;pointer-events:none;
+  transform:translateX(-50%) translateY(4px) scale(.96);
+  transition:opacity .16s ease,transform .18s cubic-bezier(.22,1,.36,1);
+}
+#spdPop::after{
+  content:'';position:absolute;left:-6px;right:-6px;top:100%;height:38px;
+}
+.spdBox:hover #spdPop,.spdBox.editing #spdPop{
+  opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0) scale(1);
+}
+#spdInput{
+  width:52px;height:24px;border:0;outline:0;background:transparent;
+  font:600 12px/1 var(--mono);color:var(--title);text-align:center;
+  user-select:text;-webkit-user-select:text;
+}
+#spdInput::placeholder{color:var(--dim);font-weight:400}
+#spdApplyBtn{
+  width:22px;height:22px;border-radius:999px;display:grid;place-items:center;flex:none;
+  background:var(--monoSoft);color:var(--title);font:600 11px/1 var(--sans);
+  transition:background .12s,color .12s;
+}
+#spdApplyBtn:hover{background:var(--monoFill);color:var(--monoOnFill)}
 .spdPresets{
   display:inline-flex;align-items:center;gap:2px;overflow:hidden;max-width:180px;opacity:1;
   transition:max-width .26s cubic-bezier(.22,1,.36,1),opacity .2s ease;
@@ -737,7 +766,6 @@ body.audioMode.singleItem #nextBtn{display:none!important}
       <button class="dtab" data-tab="tracks" onclick="openDrawer('tracks')" data-i18n="tracks">Дорожки</button>
       <button class="dtab" data-tab="playlist" onclick="openDrawer('playlist')" data-i18n="playlist">Плейлист</button>
     </div>
-    <button class="drawerClose" onclick="closeDrawer()" aria-label="Закрыть">×</button>
   </div>
 
   <!-- Settings Panel -->
@@ -817,7 +845,7 @@ body.audioMode.singleItem #nextBtn{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.4.0 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.4.1 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -830,12 +858,12 @@ body.audioMode.singleItem #nextBtn{display:none!important}
       <kbd>Z / C</kbd><span data-i18n="kSpeedZC">Скорость −0,1× / +0,1× (X: 1,0×)</span>
       <kbd>← / →</kbd><span data-i18n="kSeek15">Перемотка на ±15 сек</span>
       <kbd>Shift+←/→</kbd><span data-i18n="kFrame">Пауза и шаг на 1 кадр</span>
-      <kbd>Колесо</kbd><span data-i18n="kZoom">Зум видео (ЛКМ — перетаскивать)</span>
+      <kbd>Колесо</kbd><span data-i18n="kZoom">Зум видео</span>
       <kbd>R</kbd><span data-i18n="kRotR">Повернуть +90° (Shift+R: −90°)</span>
       <kbd>H / V</kbd><span data-i18n="kFlipHV">Отразить по гор. / верт.</span>
       <kbd>↑ / ↓</kbd><span data-i18n="kVol">Громкость ±5%</span>
-      <kbd>S</kbd><span data-i18n="kShot">Снимок кадра (PNG)</span>
-      <kbd>F</kbd><span data-i18n="kFs">Полный экран (2,5 с АФК — скрыть)</span>
+      <kbd>S</kbd><span data-i18n="kShot">Снимок кадра</span>
+      <kbd>F</kbd><span data-i18n="kFs">Полный экран</span>
     </div>
   </div>
 
@@ -900,7 +928,13 @@ body.audioMode.singleItem #nextBtn{display:none!important}
 
         <div class="capsule" id="spdPill" title="Скорость: Z (−0,1×), C (+0,1×), X (1,0×)">
           <button class="spdStep" onclick="send('adjustSpeed',{delta: -S.speedStep})" title="Замедлить −0,1× (Z)">−</button>
-          <button id="spdReadout" onclick="send('setSpeed',{speed:1.0})" title="Сбросить на 1,0× (X)">1,0×</button>
+          <div class="spdBox" id="spdBox">
+            <button id="spdReadout" onclick="send('setSpeed',{speed:1.0})" title="Нажми для сброса 1,0× (или впиши выше)">1,0×</button>
+            <div id="spdPop">
+              <input id="spdInput" type="text" inputmode="decimal" maxlength="5" placeholder="1,0" autocomplete="off" spellcheck="false" aria-label="Своя скорость">
+              <button id="spdApplyBtn" onclick="applyCustomSpeed()" title="Применить (Enter)">✓</button>
+            </div>
+          </div>
           <button class="spdStep" onclick="send('adjustSpeed',{delta: S.speedStep})" title="Ускорить +0,1× (C)">+</button>
           <div class="spdPresets">
             <span class="spdDiv"></span>
@@ -948,9 +982,6 @@ body.audioMode.singleItem #nextBtn{display:none!important}
           </button>
           <button class="cbtn" id="flipVBtn" onclick="send('flipV')" title="Отразить по вертикали (V)">
             <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9h13" stroke-dasharray="2 2"/><path d="M5.5 6.5L9 3l3.5 3.5Z" fill="currentColor"/><path d="M5.5 11.5L9 15l3.5-3.5Z"/></svg>
-          </button>
-          <button class="cbtn" id="resetXformBtn" onclick="send('resetTransform')" title="Сбросить поворот, отражение и зум" hidden>
-            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l8 8M13 5l-8 8"/></svg>
           </button>
         </div>
 
@@ -1022,8 +1053,8 @@ let S = {
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.4.0';
-let U = { state: 'idle', ver: '', currentVer: '1.4.0', progress: -1, error: '', autoReady: false };
+let appVersion = '1.4.1';
+let U = { state: 'idle', ver: '', currentVer: '1.4.1', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -1069,9 +1100,9 @@ const I18N = {
     shortcuts: 'Горячие клавиши',
     kPlay: 'Пауза / Воспроизведение', kSpeedZC: 'Скорость −0,1× / +0,1× (X: 1,0×)',
     kSeek15: 'Перемотка на ±15 сек', kFrame: 'Пауза и шаг на 1 кадр',
-    kZoom: 'Зум видео (ЛКМ — перетаскивать)', kRotR: 'Повернуть +90° (Shift+R: −90°)',
+    kZoom: 'Зум видео', kRotR: 'Повернуть +90° (Shift+R: −90°)',
     kFlipHV: 'Отразить по гор. / верт.', kVol: 'Громкость ±5%',
-    kShot: 'Снимок кадра (PNG)', kFs: 'Полный экран (2,5 с АФК — скрыть)',
+    kShot: 'Снимок кадра', kFs: 'Полный экран',
     loopOff: 'Выкл', loopOne: '1 файл', loopAll: 'Список',
     plEmpty: 'Плейлист пуст. Добавь файлы или перетащи папку.',
     noTracks: 'Нет дорожек', subsOff: 'Выключены',
@@ -1101,9 +1132,9 @@ const I18N = {
     shortcuts: 'Shortcuts',
     kPlay: 'Play / Pause', kSpeedZC: 'Speed −0.1× / +0.1× (X: 1.0×)',
     kSeek15: 'Seek ±15 seconds', kFrame: 'Pause & step 1 frame',
-    kZoom: 'Zoom video (LMB drag to pan)', kRotR: 'Rotate +90° (Shift+R: −90°)',
+    kZoom: 'Zoom video', kRotR: 'Rotate +90° (Shift+R: −90°)',
     kFlipHV: 'Flip horizontal / vertical', kVol: 'Volume ±5%',
-    kShot: 'Screenshot (PNG)', kFs: 'Fullscreen (auto-hides after 2.5s AFK)',
+    kShot: 'Screenshot', kFs: 'Fullscreen',
     loopOff: 'Off', loopOne: 'Repeat 1', loopAll: 'Repeat all',
     plEmpty: 'Playlist is empty. Add files or drop a folder.',
     noTracks: 'No tracks', subsOff: 'Disabled',
@@ -1135,7 +1166,8 @@ function fmtTime(sec) {
 }
 
 function fmtSpeed(sp) {
-  const s = (Math.round(sp * 10) / 10).toFixed(1);
+  const r = Math.round((sp || 1) * 100) / 100;
+  const s = (Math.abs(r * 10 - Math.round(r * 10)) < 0.001) ? r.toFixed(1) : r.toFixed(2);
   return (S.lang === 'ru' ? s.replace('.', ',') : s) + '×';
 }
 
@@ -1162,7 +1194,7 @@ function wakeUi() {
   clearTimeout(afkTimer);
   if (!P.idle && P.hasVideo) {
     afkTimer = setTimeout(() => {
-      const keepOpen = P.paused || hoveringControls || !!activeDrawer || !$('ctxMenu').hidden || isSeeking || isPanning;
+      const keepOpen = P.paused || hoveringControls || !!activeDrawer || !$('ctxMenu').hidden || isSeeking || isPanning || $('spdBox').classList.contains('editing');
       if (!keepOpen && !P.idle && P.hasVideo) {
         document.body.classList.add('uiHidden');
       }
@@ -1431,19 +1463,22 @@ function renderState() {
     : '<path d="M3 7h3l4-3.3v10.6L6 11H3Z" fill="currentColor" stroke="none"/><path d="M12.5 6.4a3.6 3.6 0 0 1 0 5.2M14.5 4.5a6.4 6.4 0 0 1 0 9"/>';
 
   // Speed
-  const sp = Math.round((P.speed || 1) * 10) / 10;
+  const sp = Math.round((P.speed || 1) * 100) / 100;
   $('spdReadout').textContent = fmtSpeed(sp);
-  $('spdReadout').classList.toggle('modified', Math.abs(sp - 1.0) > 0.01);
+  $('spdReadout').classList.toggle('modified', Math.abs(sp - 1.0) > 0.005);
+  const spdInp = $('spdInput');
+  if (spdInp && document.activeElement !== spdInp) {
+    spdInp.placeholder = fmtSpeed(sp).replace('×', '');
+  }
   document.querySelectorAll('.spdPreset').forEach(btn => {
     const target = parseFloat(btn.dataset.spd);
-    btn.classList.toggle('on', Math.abs(sp - target) < 0.02);
+    btn.classList.toggle('on', Math.abs(sp - target) < 0.015);
   });
 
   // Zoom, Rotation & Flip
   const rot = ((P.rotate || 0) % 360 + 360) % 360;
   const zoomPct = P.zoomPct || 100;
   const zoomed = Math.abs(zoomPct - 100) >= 2;
-  const transformed = rot !== 0 || P.flipH || P.flipV || zoomed;
   $('rotRBtn').classList.toggle('on', rot !== 0);
   $('rotTag').hidden = rot === 0;
   $('rotTag').textContent = rot + '°';
@@ -1451,7 +1486,6 @@ function renderState() {
   $('flipVBtn').classList.toggle('on', !!P.flipV);
   $('zoomPill').hidden = !zoomed;
   $('zoomPill').textContent = zoomPct + '%';
-  $('resetXformBtn').hidden = !transformed;
   $('xformCluster').style.opacity = isVideo ? '1' : '.42';
 
   if (P.chapterListJson !== lastChaptersRaw) {
@@ -1757,6 +1791,36 @@ volPill.addEventListener('wheel', e => {
 $('plSearch').addEventListener('focus', () => send('inputFocus', { focused: true }));
 $('plSearch').addEventListener('blur', () => send('inputFocus', { focused: false }));
 $('plSearch').addEventListener('input', renderPlaylist);
+
+/* ===== Custom Speed Input on Hover over Multiplier ===== */
+const spdBox = $('spdBox');
+const spdInput = $('spdInput');
+function applyCustomSpeed() {
+  const raw = (spdInput.value || '').trim().replace(',', '.').replace(/[x×]/gi, '');
+  const v = parseFloat(raw);
+  if (isFinite(v) && v >= 0.1 && v <= 8.0) {
+    send('setSpeed', { speed: Math.round(v * 100) / 100 });
+  }
+  spdInput.value = '';
+  spdInput.blur();
+}
+spdInput.addEventListener('focus', () => {
+  spdBox.classList.add('editing');
+  send('inputFocus', { focused: true });
+  spdInput.value = fmtSpeed(P.speed || 1).replace('×', '');
+  spdInput.select();
+  wakeUi();
+});
+spdInput.addEventListener('blur', () => {
+  spdBox.classList.remove('editing');
+  send('inputFocus', { focused: false });
+  wakeUi();
+});
+spdInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); applyCustomSpeed(); }
+  else if (e.key === 'Escape') { e.preventDefault(); spdInput.value = ''; spdInput.blur(); }
+});
+$('spdApplyBtn').addEventListener('pointerdown', e => e.preventDefault());
 
 /* ===== Drag & Drop ===== */
 let dragDepth = 0;
