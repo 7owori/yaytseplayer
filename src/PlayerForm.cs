@@ -571,16 +571,19 @@ namespace YaytsePlayer
                     wake.Connect(50);
             }
             catch { }
-            Application.RemoveMessageFilter(this);
-            SaveCurrentPosition(true);
-            _settings.volume = _mpv.CurrentVolume;
-            SettingsStore.Save(_settings);
-            _mpv.Dispose();
-            _spectrum.Dispose();
-            _updater.ApplyPendingOnExitIfNeeded();
-            _updater.Dispose();
-            try { if (_webView != null) _webView.Dispose(); } catch { }
+            try { Application.RemoveMessageFilter(this); } catch { }
+            try { SaveCurrentPosition(true); } catch { }
+            try { _settings.volume = _mpv.CurrentVolume; SettingsStore.Save(_settings); } catch { }
+            try { _mpv.Dispose(); } catch { }
+            try { _spectrum.Dispose(); } catch { }
+            try { _updater.ApplyPendingOnExitIfNeeded(); _updater.Dispose(); } catch { }
+            DisposeWebViewSafe();
             try { if (_overlay != null && !_overlay.IsDisposed) _overlay.Close(); } catch { }
+        }
+
+        private void DisposeWebViewSafe()
+        {
+            try { if (_webView != null) _webView.Dispose(); } catch { }
         }
 
         // ============== Global Keyboard Shortcuts (EN + RU layouts via VK codes) ==============

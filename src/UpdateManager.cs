@@ -28,7 +28,7 @@ namespace YaytsePlayer
     /// </summary>
     public sealed class UpdateManager : IDisposable
     {
-        public const string AppVersion = "1.4.1";
+        public const string AppVersion = "1.4.2";
         public const string Repo = "7owori/yaytseplayer";
         private const string LatestReleaseApi = "https://api.github.com/repos/" + Repo + "/releases/latest";
 
@@ -472,8 +472,9 @@ namespace YaytsePlayer
                 sb.AppendLine("tasklist /FI \"PID eq " + pid + "\" 2>nul | find \"" + pid + "\" >nul");
                 sb.AppendLine("if %errorlevel%==0 (");
                 sb.AppendLine("  set /a tries+=1");
-                sb.AppendLine("  if %tries% LSS 30 (");
-                sb.AppendLine("    ping 127.0.0.1 -n 1 -w 350 >nul");
+                sb.AppendLine("  if %tries% GEQ 5 taskkill /F /PID " + pid + " >nul 2>&1");
+                sb.AppendLine("  if %tries% LSS 12 (");
+                sb.AppendLine("    ping 127.0.0.1 -n 2 >nul");
                 sb.AppendLine("    goto waitloop");
                 sb.AppendLine("  )");
                 sb.AppendLine(")");

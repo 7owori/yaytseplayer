@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.IO.Pipes;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -51,6 +52,22 @@ namespace YaytsePlayer
         [STAThread]
         private static void Main(string[] args)
         {
+            // Resilient WebView2 assembly resolver: allows loading local Microsoft.Web.WebView2.*.dll regardless of minor version mismatch
+            AppDomain.CurrentDomain.AssemblyResolve += delegate(object sender, ResolveEventArgs e)
+            {
+                try
+                {
+                    var shortName = new AssemblyName(e.Name).Name;
+                    if (!string.IsNullOrEmpty(shortName) && shortName.StartsWith("Microsoft.Web.WebView2", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var candidate = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, shortName + ".dll");
+                        if (File.Exists(candidate)) return Assembly.LoadFrom(candidate);
+                    }
+                }
+                catch { }
+                return null;
+            };
+
             try
             {
                 if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))

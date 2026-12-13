@@ -31,7 +31,7 @@ powershell -NoProfile -Command ^
   "Copy-Item 'assets\icon.ico','assets\logo.png','assets\logo.svg','assets\icon_audio.ico','assets\logo_audio.png','assets\logo_audio.svg' ($stage + '\assets'); " ^
   "Copy-Item 'ui\ui.html' ($stage + '\ui'); " ^
   "Copy-Item 'ui\fonts\*.ttf' ($stage + '\ui\fonts'); " ^
-  "Copy-Item 'YaytsePlayer.exe','Uninstall.exe' $upd; " ^
+  "Copy-Item 'YaytsePlayer.exe','Uninstall.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll' $upd; " ^
   "Copy-Item 'assets\icon.ico','assets\logo.png','assets\logo.svg','assets\icon_audio.ico','assets\logo_audio.png','assets\logo_audio.svg' ($upd + '\assets'); " ^
   "Copy-Item 'ui\ui.html' ($upd + '\ui'); " ^
   "Copy-Item 'ui\fonts\*.ttf' ($upd + '\ui\fonts'); " ^
