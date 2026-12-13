@@ -127,6 +127,9 @@ namespace YaytsePlayer
         private bool _isCompactAudio = false;
         private bool _wasAudioOnly = false;
         private bool _audioSpectrumActive = false;
+        private volatile bool _histogramOpen = false;
+        private readonly ManualResetEventSlim _histWake = new ManualResetEventSlim(false);
+        private Thread _histThread;
         private int _lastResizeOverlayTick = 0;
 
         private Panel _videoPanel;
@@ -445,7 +448,69 @@ namespace YaytsePlayer
 
             await InitWebViewAsync();
             StartSingleInstancePipeServer();
+            StartHistogramThread();
             _updater.StartWatcher();
+        }
+
+        private void StartHistogramThread()
+        {
+            _histThread = new Thread((ThreadStart)delegate
+            {
+                double lastPausedPos = -999;
+                int lastRot = -1;
+                bool lastFH = false, lastFV = false;
+                string lastPath = "";
+                while (!_closing)
+                {
+                    if (!_histogramOpen || !_mpvReady || !_mpv.CachedHasVideo)
+                    {
+                        lastPausedPos = -999;
+                        _histWake.Wait(250);
+                        _histWake.Reset();
+                        continue;
+                    }
+
+                    bool paused = _mpv.IsPaused;
+                    double curPos = _mpv.TimePos;
+                    string curPath = _mpv.CurrentPath ?? "";
+                    bool changed = !paused
+                        || Math.Abs(curPos - lastPausedPos) > 0.005
+                        || curPath != lastPath
+                        || _mpv.Rotation != lastRot
+                        || _mpv.FlipH != lastFH
+                        || _mpv.FlipV != lastFV;
+
+                    if (changed && !_inSizeMove)
+                    {
+                        int[] r, g, b, l;
+                        if (_mpv.CaptureHistogram(out r, out g, out b, out l))
+                        {
+                            lastPausedPos = curPos;
+                            lastPath = curPath;
+                            lastRot = _mpv.Rotation;
+                            lastFH = _mpv.FlipH;
+                            lastFV = _mpv.FlipV;
+                            if (_webReady && !IsDisposed && _histogramOpen)
+                            {
+                                try
+                                {
+                                    BeginInvoke((Action)delegate
+                                    {
+                                        if (_webReady && !IsDisposed && _histogramOpen)
+                                            PostJson(new { type = "histogram", r = r, g = g, b = b, l = l });
+                                    });
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+
+                    _histWake.Wait(paused ? 220 : 125);
+                    _histWake.Reset();
+                }
+            })
+            { IsBackground = true, Name = "VideoHistogram" };
+            _histThread.Start();
         }
 
         private void StartSingleInstancePipeServer()
@@ -565,6 +630,7 @@ namespace YaytsePlayer
         {
             _closing = true;
             _pipeRunning = false;
+            try { _histWake.Set(); } catch { }
             try
             {
                 using (var wake = new NamedPipeClientStream(".", Program.PipeName, PipeDirection.Out))
@@ -655,6 +721,7 @@ namespace YaytsePlayer
                 case Keys.OemPeriod: if (!_mpv.IsIdle) _mpv.FrameStep(true); return true;
                 case Keys.Oemcomma: if (!_mpv.IsIdle) _mpv.FrameStep(false); return true;
                 case Keys.S: if (!_mpv.IsIdle) TakeScreenshotAndNotify(); return true;
+                case Keys.I: PostJson(new { type = "toggleInfo" }); return true;
                 case Keys.T: ToggleAlwaysOnTop(); return true;
                 case Keys.PageUp: PlayRelative(-1); return true;
                 case Keys.PageDown: PlayRelative(1); return true;
@@ -1072,9 +1139,11 @@ namespace YaytsePlayer
                         break;
                     case "seek":
                         _mpv.SeekAbsolute(ToDouble(msg, "seconds"));
+                        if (_histogramOpen) _histWake.Set();
                         break;
                     case "seekRel":
                         _mpv.SeekRelative(ToDouble(msg, "delta"));
+                        if (_histogramOpen) _histWake.Set();
                         break;
                     case "seekPercent":
                         SeekPercent(ToDouble(msg, "pct"));
@@ -1130,6 +1199,7 @@ namespace YaytsePlayer
                         break;
                     case "frameStep":
                         _mpv.FrameStep(ToBool(msg, "forward"));
+                        if (_histogramOpen) _histWake.Set();
                         break;
                     case "screenshot":
                         TakeScreenshotAndNotify();
@@ -1175,6 +1245,10 @@ namespace YaytsePlayer
                         break;
                     case "checkUpdate":
                         _updater.CheckOrInstallAsync(ToBool(msg, "apply"));
+                        break;
+                    case "setInfoOpen":
+                        _histogramOpen = ToBool(msg, "open");
+                        if (_histogramOpen) _histWake.Set();
                         break;
                     case "openReleases":
                         BeginInvoke((Action)delegate

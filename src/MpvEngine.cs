@@ -37,6 +37,9 @@ namespace YaytsePlayer
         public double fps { get; set; }
         public int sampleRate { get; set; }
         public int channels { get; set; }
+        public long fileSize { get; set; }
+        public string pixelFormat { get; set; }
+        public double bitrate { get; set; }
         public string trackListJson { get; set; }
         public string chapterListJson { get; set; }
 
@@ -54,6 +57,7 @@ namespace YaytsePlayer
             fileFormat = "";
             videoCodec = "";
             audioCodec = "";
+            pixelFormat = "";
             trackListJson = "[]";
             chapterListJson = "[]";
         }
@@ -67,6 +71,8 @@ namespace YaytsePlayer
         private const int MPV_FORMAT_FLAG = 3;
         private const int MPV_FORMAT_INT64 = 4;
         private const int MPV_FORMAT_DOUBLE = 5;
+        private const int MPV_FORMAT_NODE_MAP = 8;
+        private const int MPV_FORMAT_BYTE_ARRAY = 9;
 
         private const int MPV_EVENT_NONE = 0;
         private const int MPV_EVENT_SHUTDOWN = 1;
@@ -109,6 +115,29 @@ namespace YaytsePlayer
             public int error;
         }
 
+        [StructLayout(LayoutKind.Explicit, Size = 16)]
+        private struct MpvNode
+        {
+            [FieldOffset(0)] public long int64;
+            [FieldOffset(0)] public IntPtr ptr;
+            [FieldOffset(8)] public int format;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MpvNodeList
+        {
+            public int num;
+            public IntPtr values;
+            public IntPtr keys;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MpvByteArray
+        {
+            public IntPtr data;
+            public UIntPtr size;
+        }
+
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern IntPtr mpv_create();
 
@@ -135,6 +164,12 @@ namespace YaytsePlayer
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int mpv_command(IntPtr ctx, IntPtr[] args);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern int mpv_command_ret(IntPtr ctx, IntPtr[] args, out MpvNode result);
+
+        [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void mpv_free_node_contents(ref MpvNode node);
 
         [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
         private static extern int mpv_observe_property(IntPtr ctx, ulong reply_userdata, byte[] name, int format);
@@ -166,6 +201,8 @@ namespace YaytsePlayer
         private double _cFps = 0;
         private int _cSampleRate = 0;
         private int _cChannels = 0;
+        private long _cFileSize = 0;
+        private string _cPixelFormat = "";
         private bool _cHasVideo = false;
         private bool _cHasAudio = false;
         private bool _cSubVisible = true;
@@ -799,6 +836,8 @@ namespace YaytsePlayer
                 _cFileFormat = "";
                 _cVideoCodec = "";
                 _cAudioCodec = "";
+                _cFileSize = 0;
+                _cPixelFormat = "";
                 _cTrackListJson = "[]";
                 _cChapterListJson = "[]";
                 _metaDirty = false;
@@ -806,10 +845,12 @@ namespace YaytsePlayer
             }
 
             string extFmt = "";
+            long fSize = 0;
             if (!string.IsNullOrEmpty(CurrentPath))
             {
                 var ext = Path.GetExtension(CurrentPath);
                 if (!string.IsNullOrEmpty(ext)) extFmt = ext.TrimStart('.').ToUpperInvariant();
+                try { if (File.Exists(CurrentPath)) fSize = new FileInfo(CurrentPath).Length; } catch { }
             }
             var rawFmt = GetProperty("file-format") ?? "";
 
@@ -828,6 +869,8 @@ namespace YaytsePlayer
             _cFileFormat = !string.IsNullOrEmpty(extFmt) ? extFmt : rawFmt.Split(',')[0].ToUpperInvariant();
             _cVideoCodec = GetProperty("video-codec") ?? "";
             _cAudioCodec = GetProperty("audio-codec-name") ?? "";
+            _cPixelFormat = GetProperty("video-params/pixelformat") ?? "";
+            _cFileSize = fSize;
             _cSubVisible = GetProperty("sub-visibility") != "no";
             _cTrackListJson = GetProperty("track-list") ?? "[]";
             _cChapterListJson = GetProperty("chapter-list") ?? "[]";
@@ -841,9 +884,157 @@ namespace YaytsePlayer
             _metaDirty = false;
         }
 
+        public bool CaptureHistogram(out int[] rOut, out int[] gOut, out int[] bOut, out int[] lOut)
+        {
+            rOut = null; gOut = null; bOut = null; lOut = null;
+            if (IsIdle || !_cHasVideo) return false;
+
+            MpvNode res = new MpvNode();
+            int err = -1;
+            lock (_lock)
+            {
+                if (_ctx == IntPtr.Zero || IsIdle || !_cHasVideo) return false;
+                var args = new[] { "screenshot-raw", "video" };
+                var ptrs = new IntPtr[3];
+                try
+                {
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var bytes = ToUtf8Z(args[i]);
+                        ptrs[i] = Marshal.AllocHGlobal(bytes.Length);
+                        Marshal.Copy(bytes, 0, ptrs[i], bytes.Length);
+                    }
+                    ptrs[2] = IntPtr.Zero;
+                    err = mpv_command_ret(_ctx, ptrs, out res);
+                }
+                finally
+                {
+                    for (int i = 0; i < 2; i++)
+                        if (ptrs[i] != IntPtr.Zero) Marshal.FreeHGlobal(ptrs[i]);
+                }
+            }
+
+            if (err != 0 || res.format != MPV_FORMAT_NODE_MAP || res.ptr == IntPtr.Zero)
+            {
+                try { mpv_free_node_contents(ref res); } catch { }
+                return false;
+            }
+
+            try
+            {
+                var map = (MpvNodeList)Marshal.PtrToStructure(res.ptr, typeof(MpvNodeList));
+                long w = 0, h = 0, stride = 0;
+                string pfmt = "";
+                IntPtr dataPtr = IntPtr.Zero;
+                long dataSize = 0;
+                int nodeSize = Marshal.SizeOf(typeof(MpvNode));
+
+                for (int i = 0; i < map.num; i++)
+                {
+                    string key = FromUtf8Ptr(Marshal.ReadIntPtr(map.keys, i * IntPtr.Size));
+                    var val = (MpvNode)Marshal.PtrToStructure(IntPtr.Add(map.values, i * nodeSize), typeof(MpvNode));
+                    if (key == "w") w = val.int64;
+                    else if (key == "h") h = val.int64;
+                    else if (key == "stride") stride = val.int64;
+                    else if (key == "format") pfmt = FromUtf8Ptr(val.ptr) ?? "";
+                    else if (key == "data" && val.format == MPV_FORMAT_BYTE_ARRAY && val.ptr != IntPtr.Zero)
+                    {
+                        var ba = (MpvByteArray)Marshal.PtrToStructure(val.ptr, typeof(MpvByteArray));
+                        dataPtr = ba.data;
+                        dataSize = (long)ba.size;
+                    }
+                }
+
+                if (w <= 0 || h <= 0 || stride <= 0 || dataPtr == IntPtr.Zero || dataSize < stride)
+                    return false;
+
+                const int Bins = 128;
+                var cr = new int[Bins];
+                var cg = new int[Bins];
+                var cb = new int[Bins];
+                var cl = new int[Bins];
+
+                int bpp = pfmt.StartsWith("bgr0", StringComparison.OrdinalIgnoreCase) || pfmt.StartsWith("rgb0", StringComparison.OrdinalIgnoreCase) || pfmt.StartsWith("bgra", StringComparison.OrdinalIgnoreCase) || pfmt.StartsWith("rgba", StringComparison.OrdinalIgnoreCase) ? 4 : 3;
+                bool isRgb = pfmt.StartsWith("rgb", StringComparison.OrdinalIgnoreCase);
+
+                int stepY = Math.Max(1, (int)(h / 120));
+                int stepX = Math.Max(1, (int)(w / 200));
+                int rowBytes = (int)Math.Min(stride, w * bpp);
+                var rowBuf = new byte[rowBytes];
+
+                for (long y = 0; y < h; y += stepY)
+                {
+                    long rowOff = y * stride;
+                    if (rowOff + rowBytes > dataSize) break;
+                    Marshal.Copy(IntPtr.Add(dataPtr, (int)rowOff), rowBuf, 0, rowBytes);
+                    for (int x = 0; x < (int)w; x += stepX)
+                    {
+                        int o = x * bpp;
+                        if (o + 2 >= rowBytes) break;
+                        int r, g, b;
+                        if (isRgb) { r = rowBuf[o]; g = rowBuf[o + 1]; b = rowBuf[o + 2]; }
+                        else { b = rowBuf[o]; g = rowBuf[o + 1]; r = rowBuf[o + 2]; }
+                        int l = (77 * r + 150 * g + 29 * b) >> 8;
+                        cr[r >> 1]++;
+                        cg[g >> 1]++;
+                        cb[b >> 1]++;
+                        cl[l >> 1]++;
+                    }
+                }
+
+                // Use interior peak (bins 2..125) so pure black/white borders don't crush midtone detail
+                int peak = 0;
+                for (int i = 2; i < Bins - 2; i++)
+                {
+                    if (cr[i] > peak) peak = cr[i];
+                    if (cg[i] > peak) peak = cg[i];
+                    if (cb[i] > peak) peak = cb[i];
+                    if (cl[i] > peak) peak = cl[i];
+                }
+                if (peak < 8)
+                {
+                    for (int i = 0; i < Bins; i++)
+                    {
+                        if (cr[i] > peak) peak = cr[i];
+                        if (cg[i] > peak) peak = cg[i];
+                        if (cb[i] > peak) peak = cb[i];
+                        if (cl[i] > peak) peak = cl[i];
+                    }
+                }
+                if (peak <= 0) peak = 1;
+
+                rOut = new int[Bins];
+                gOut = new int[Bins];
+                bOut = new int[Bins];
+                lOut = new int[Bins];
+                double inv = 1.0 / peak;
+                for (int i = 0; i < Bins; i++)
+                {
+                    rOut[i] = ScaleBin(cr[i] * inv);
+                    gOut[i] = ScaleBin(cg[i] * inv);
+                    bOut[i] = ScaleBin(cb[i] * inv);
+                    lOut[i] = ScaleBin(cl[i] * inv);
+                }
+                return true;
+            }
+            finally
+            {
+                try { mpv_free_node_contents(ref res); } catch { }
+            }
+        }
+
+        private static int ScaleBin(double norm)
+        {
+            if (norm <= 0.0) return 0;
+            if (norm >= 1.0) return 100;
+            return (int)Math.Round(Math.Pow(norm, 0.78) * 100.0);
+        }
+
         public MpvStateSnapshot GetSnapshot()
         {
             if (_metaDirty) RefreshMetadataCache();
+
+            double bps = (_cFileSize > 0 && Duration > 0.5) ? (_cFileSize * 8.0 / Duration) : 0.0;
 
             return new MpvStateSnapshot
             {
@@ -866,6 +1057,9 @@ namespace YaytsePlayer
                 fileFormat = _cFileFormat,
                 videoCodec = _cVideoCodec,
                 audioCodec = _cAudioCodec,
+                pixelFormat = _cPixelFormat,
+                fileSize = _cFileSize,
+                bitrate = bps,
                 subVisible = _cSubVisible,
                 trackListJson = _cTrackListJson,
                 chapterListJson = _cChapterListJson,

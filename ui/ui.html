@@ -229,6 +229,47 @@ kbd{
 }
 body.uiHidden #sideDrawer:not(.open){pointer-events:none}
 
+/* ===== Smoothly Sliding Info + Live Color Histogram Drawer ===== */
+#infoDrawer{
+  position:fixed;right:12px;bottom:104px;width:min(336px,calc(100vw - 24px));max-height:calc(100vh - 118px);
+  z-index:25;display:flex;flex-direction:column;border-radius:20px;overflow:hidden;
+  background:var(--drawerBg);box-shadow:var(--shadow),var(--edge);
+  transform:translateX(calc(100% + 26px));opacity:0;pointer-events:none;
+  transition:transform .28s cubic-bezier(.22,1,.36,1),opacity .22s ease;
+}
+#infoDrawer.open{transform:translateX(0);opacity:1;pointer-events:auto}
+body.uiHidden #infoDrawer:not(.open){pointer-events:none}
+.infoBody{overflow-y:auto;padding:14px 15px 15px;display:flex;flex-direction:column;gap:12px}
+.infoTop{display:flex;align-items:center;gap:8px;min-width:0}
+#infoName{
+  flex:1;min-width:0;font:600 14px/1.3 var(--sans);color:var(--title);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+#infoFmtBadge{
+  flex:none;padding:3px 9px;border-radius:999px;
+  font:600 11px/1.1 var(--mono);color:var(--title);
+  background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge);
+}
+.infoGrid{
+  display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;
+  padding:11px 13px;border-radius:14px;background:var(--well);box-shadow:var(--edge);
+  font-size:12.5px;align-items:baseline;
+}
+.infoGrid span{color:var(--muted);white-space:nowrap}
+.infoGrid b{
+  color:var(--title);font:500 12px/1.3 var(--mono);text-align:right;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+#histSection{display:flex;flex-direction:column;gap:8px}
+.histTitle{font:600 13.5px/1.2 var(--sans);color:var(--title);padding:0 2px}
+#histWrap{
+  position:relative;width:100%;height:126px;border-radius:14px;overflow:hidden;
+  background:rgba(0,0,0,.32);box-shadow:var(--edge);
+}
+html[data-theme=light] #histWrap{background:rgba(0,0,0,.06)}
+#histCanvas{display:block;width:100%;height:100%}
+.infoEmpty{padding:18px 8px;text-align:center;font:13px var(--sans);color:var(--dim)}
+
 .drawerHead{
   flex:none;display:flex;align-items:center;gap:6px;
   padding:12px 12px 10px;border-bottom:1px solid var(--line);
@@ -662,7 +703,7 @@ body.audioMode.singleItem #nextBtn{display:none!important}
   body.singleItem #prevBtn,
   body.singleItem #nextBtn{width:0;opacity:0;pointer-events:none}
   #xformCluster{max-width:0;padding:0;opacity:0;box-shadow:none;overflow:hidden;pointer-events:none}
-  #sideDrawer{bottom:92px}
+  #sideDrawer,#infoDrawer{bottom:92px}
 }
 @media (max-width:570px){
   #prevBtn,#nextBtn{width:0;opacity:0;pointer-events:none}
@@ -845,7 +886,7 @@ body.audioMode.singleItem #nextBtn{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.4.2 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.5.0 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -863,6 +904,7 @@ body.audioMode.singleItem #nextBtn{display:none!important}
       <kbd>H / V</kbd><span data-i18n="kFlipHV">Отразить по гор. / верт.</span>
       <kbd>↑ / ↓</kbd><span data-i18n="kVol">Громкость ±5%</span>
       <kbd>S</kbd><span data-i18n="kShot">Снимок кадра</span>
+      <kbd>I</kbd><span data-i18n="kInfo">О файле и гистограмма</span>
       <kbd>F</kbd><span data-i18n="kFs">Полный экран</span>
     </div>
   </div>
@@ -892,6 +934,23 @@ body.audioMode.singleItem #nextBtn{display:none!important}
     </div>
     <input class="plSearch" id="plSearch" type="text" placeholder="Поиск в плейлисте…" autocomplete="off" spellcheck="false">
     <div id="plItems"></div>
+  </div>
+</aside>
+
+<!-- Smoothly Sliding Info + Live Color Histogram Card -->
+<aside id="infoDrawer">
+  <div class="infoBody">
+    <div class="infoTop" id="infoTop">
+      <div id="infoName">—</div>
+      <span id="infoFmtBadge" hidden>—</span>
+    </div>
+    <div class="infoGrid" id="infoGrid"></div>
+    <div id="histSection" hidden>
+      <div class="histTitle" data-i18n="colorHist">Цветовая гистограмма</div>
+      <div id="histWrap">
+        <canvas id="histCanvas"></canvas>
+      </div>
+    </div>
   </div>
 </aside>
 
@@ -996,6 +1055,14 @@ body.audioMode.singleItem #nextBtn{display:none!important}
           <button class="cbtn" id="shotsDirBtn" onclick="send('openScreenshotDir')" title="Открыть папку со снимками">
             <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.2A1.6 1.6 0 0 1 4.1 3.6h3.2l1.5 1.7h5.1a1.6 1.6 0 0 1 1.6 1.6v5.8a1.6 1.6 0 0 1-1.6 1.6H4.1a1.6 1.6 0 0 1-1.6-1.6Z"/></svg>
           </button>
+          <!-- File Info & Live Color Histogram Button -->
+          <button class="cbtn" id="btnInfo" onclick="toggleInfo()" aria-pressed="false" title="О файле и гистограмма (I)">
+            <svg viewBox="0 0 18 18" fill="none">
+              <circle cx="9" cy="9" r="7" fill="currentColor"/>
+              <circle cx="9" cy="5.7" r="1.05" fill="var(--bg)"/>
+              <rect x="8.1" y="7.9" width="1.8" height="5.2" rx="0.9" fill="var(--bg)"/>
+            </svg>
+          </button>
           <!-- Real Mechanical Gear Icon (Шестерёнка!) -->
           <button class="cbtn" id="btnSettings" onclick="toggleDrawer('settings')" aria-pressed="false" title="Настройки">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -1053,20 +1120,22 @@ let S = {
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.4.2';
-let U = { state: 'idle', ver: '', currentVer: '1.4.2', progress: -1, error: '', autoReady: false };
+let appVersion = '1.5.0';
+let U = { state: 'idle', ver: '', currentVer: '1.5.0', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
   paused: true, idle: true, timePos: 0, duration: 0, speed: 1.0, volume: 100,
   muted: false, rotate: 0, flipH: false, flipV: false, zoom: 0, zoomPct: 100,
   panX: 0, panY: 0, hasVideo: false, hasAudio: false, path: '', title: '',
-  fileFormat: '', videoCodec: '', audioCodec: '', videoWidth: 0, videoHeight: 0,
-  fps: 0, sampleRate: 0, channels: 0, trackListJson: '[]', chapterListJson: '[]'
+  fileFormat: '', videoCodec: '', audioCodec: '', pixelFormat: '', fileSize: 0, bitrate: 0,
+  videoWidth: 0, videoHeight: 0, fps: 0, sampleRate: 0, channels: 0,
+  trackListJson: '[]', chapterListJson: '[]'
 };
 let playlist = [];
 let playlistIndex = -1;
 let activeDrawer = null;
+let infoOpen = false;
 let isFullscreen = false;
 let isSeeking = false;
 let seekPreviewSec = 0;
@@ -1102,12 +1171,15 @@ const I18N = {
     kSeek15: 'Перемотка на ±15 сек', kFrame: 'Пауза и шаг на 1 кадр',
     kZoom: 'Зум видео', kRotR: 'Повернуть +90° (Shift+R: −90°)',
     kFlipHV: 'Отразить по гор. / верт.', kVol: 'Громкость ±5%',
-    kShot: 'Снимок кадра', kFs: 'Полный экран',
+    kShot: 'Снимок кадра', kInfo: 'О файле и гистограмма', kFs: 'Полный экран',
     loopOff: 'Выкл', loopOne: '1 файл', loopAll: 'Список',
     plEmpty: 'Плейлист пуст. Добавь файлы или перетащи папку.',
     noTracks: 'Нет дорожек', subsOff: 'Выключены',
     searchPh: 'Поиск в плейлисте…',
-    fFormat: 'Формат', fVideo: 'Видео', fAudio: 'Аудио', fRes: 'Размер', fFps: 'Кадров/с', fSr: 'Частота'
+    fFormat: 'Тип файла', fVideo: 'Видео', fAudio: 'Аудио', fRes: 'Разрешение',
+    fFps: 'Кадров/с', fSr: 'Частота', fSize: 'Размер', fDur: 'Длительность',
+    fBitrate: 'Битрейт', colorHist: 'Цветовая гистограмма',
+    noFileLoaded: 'Открой видео или аудио, чтобы посмотреть данные о файле.'
   },
   en: {
     open: 'Open', change: 'Change', playlist: 'Playlist', tracks: 'Tracks', settings: 'Settings',
@@ -1134,12 +1206,15 @@ const I18N = {
     kSeek15: 'Seek ±15 seconds', kFrame: 'Pause & step 1 frame',
     kZoom: 'Zoom video', kRotR: 'Rotate +90° (Shift+R: −90°)',
     kFlipHV: 'Flip horizontal / vertical', kVol: 'Volume ±5%',
-    kShot: 'Screenshot', kFs: 'Fullscreen',
+    kShot: 'Screenshot', kInfo: 'File info & histogram', kFs: 'Fullscreen',
     loopOff: 'Off', loopOne: 'Repeat 1', loopAll: 'Repeat all',
     plEmpty: 'Playlist is empty. Add files or drop a folder.',
     noTracks: 'No tracks', subsOff: 'Disabled',
     searchPh: 'Filter playlist…',
-    fFormat: 'Format', fVideo: 'Video', fAudio: 'Audio', fRes: 'Size', fFps: 'FPS', fSr: 'Sample rate'
+    fFormat: 'File type', fVideo: 'Video', fAudio: 'Audio', fRes: 'Resolution',
+    fFps: 'Frame rate', fSr: 'Sample rate', fSize: 'File size', fDur: 'Duration',
+    fBitrate: 'Bitrate', colorHist: 'Color histogram',
+    noFileLoaded: 'Open a video or audio file to inspect file details.'
   }
 };
 const tr = key => (I18N[S.lang] || I18N.ru)[key] || key;
@@ -1151,6 +1226,7 @@ function applyLang() {
   renderLoopBtn();
   renderPlaylist();
   renderTracks();
+  renderInfoPanel();
   renderUpdate(U, true);
 }
 
@@ -1188,13 +1264,41 @@ function showToast(text, action, actionLabel) {
   toastTimer = setTimeout(() => { t.hidden = true; }, action ? 4500 : 2200);
 }
 
+function fmtBytes(bytes) {
+  if (!bytes || bytes <= 0) return '';
+  const units = S.lang === 'en' ? ['B', 'KB', 'MB', 'GB', 'TB'] : ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
+  let i = 0, v = bytes;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  const s = (i === 0 ? String(Math.round(v)) : (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)));
+  return (S.lang === 'ru' ? s.replace('.', ',') : s) + ' ' + units[i];
+}
+
+function fmtBitrate(bps) {
+  if (!bps || bps <= 0) return '';
+  if (bps >= 1e6) {
+    const s = (bps / 1e6).toFixed(1);
+    return (S.lang === 'ru' ? s.replace('.', ',') + ' Мбит/с' : s + ' Mbps');
+  }
+  const s = Math.round(bps / 1000);
+  return s + (S.lang === 'ru' ? ' кбит/с' : ' kbps');
+}
+
+function fmtAspect(w, h) {
+  if (!w || !h) return '';
+  const gcd = (a, b) => b ? gcd(b, a % b) : a;
+  const g = gcd(w, h);
+  const rw = Math.round(w / g), rh = Math.round(h / g);
+  if (rw <= 32 && rh <= 32) return `${rw}:${rh}`;
+  return (w / h).toFixed(2).replace(/\.00$/, '') + ':1';
+}
+
 /* ===== 2.5-second AFK Auto-Hide over Video ===== */
 function wakeUi() {
   document.body.classList.remove('uiHidden');
   clearTimeout(afkTimer);
   if (!P.idle && P.hasVideo) {
     afkTimer = setTimeout(() => {
-      const keepOpen = P.paused || hoveringControls || !!activeDrawer || !$('ctxMenu').hidden || isSeeking || isPanning || $('spdBox').classList.contains('editing');
+      const keepOpen = P.paused || hoveringControls || !!activeDrawer || infoOpen || !$('ctxMenu').hidden || isSeeking || isPanning || $('spdBox').classList.contains('editing');
       if (!keepOpen && !P.idle && P.hasVideo) {
         document.body.classList.add('uiHidden');
       }
@@ -1217,6 +1321,8 @@ $('controlsWrap').addEventListener('mouseenter', () => { hoveringControls = true
 $('controlsWrap').addEventListener('mouseleave', () => { hoveringControls = false; wakeUi(); });
 $('sideDrawer').addEventListener('mouseenter', () => { hoveringControls = true; wakeUi(); });
 $('sideDrawer').addEventListener('mouseleave', () => { hoveringControls = false; wakeUi(); });
+$('infoDrawer').addEventListener('mouseenter', () => { hoveringControls = true; wakeUi(); });
+$('infoDrawer').addEventListener('mouseleave', () => { hoveringControls = false; wakeUi(); });
 
 /* ===== Video Hit Layer: Click=Pause, DblClick=Fullscreen, Wheel=Zoom, LMB Drag=Pan when Zoomed! ===== */
 const hit = $('videoHitLayer');
@@ -1239,6 +1345,7 @@ hit.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
 
   if (activeDrawer) closeDrawer();
+  if (infoOpen) closeInfo();
 
   downActive = true;
   isPanning = false;
@@ -1378,8 +1485,9 @@ function cycleLoop() {
   setSetting('loopMode', order[(order.indexOf(S.loopMode) + 1) % order.length]);
 }
 
-/* ===== Smooth Sliding Right Settings Drawer ===== */
+/* ===== Smooth Sliding Right Settings Drawer & Info/Histogram Drawer ===== */
 function openDrawer(tab) {
+  if (infoOpen) closeInfo();
   activeDrawer = tab;
   $('sideDrawer').classList.add('open');
   ['settings', 'tracks', 'playlist'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
@@ -1396,6 +1504,78 @@ function closeDrawer() {
 function toggleDrawer(tab) {
   if (activeDrawer) closeDrawer();
   else openDrawer(tab || 'settings');
+}
+
+function openInfo() {
+  if (activeDrawer) closeDrawer();
+  infoOpen = true;
+  $('infoDrawer').classList.add('open');
+  $('btnInfo').setAttribute('aria-pressed', 'true');
+  renderInfoPanel();
+  send('setInfoOpen', { open: true });
+  wakeUi();
+}
+function closeInfo() {
+  if (!infoOpen) return;
+  infoOpen = false;
+  $('infoDrawer').classList.remove('open');
+  $('btnInfo').setAttribute('aria-pressed', 'false');
+  send('setInfoOpen', { open: false });
+  wakeUi();
+}
+function toggleInfo() {
+  if (infoOpen) closeInfo();
+  else openInfo();
+}
+
+function renderInfoPanel() {
+  const grid = $('infoGrid');
+  const histSec = $('histSection');
+  const nameEl = $('infoName');
+  const fmtBadge = $('infoFmtBadge');
+  if (P.idle) {
+    nameEl.textContent = 'ЯйцеПлеер';
+    nameEl.title = '';
+    fmtBadge.hidden = true;
+    grid.innerHTML = `<div class="infoEmpty" style="grid-column:1/-1">${esc(tr('noFileLoaded'))}</div>`;
+    histSec.hidden = true;
+    return;
+  }
+  const cleanName = P.path ? P.path.split(/[\\/]/).pop() : (P.title || '—');
+  nameEl.textContent = cleanName;
+  nameEl.title = P.path || cleanName;
+  if (P.fileFormat) {
+    fmtBadge.textContent = P.fileFormat;
+    fmtBadge.hidden = false;
+  } else {
+    fmtBadge.hidden = true;
+  }
+
+  const rows = [];
+  if (P.fileFormat) rows.push([tr('fFormat'), P.fileFormat]);
+  if (P.videoWidth && P.videoHeight) {
+    const ar = fmtAspect(P.videoWidth, P.videoHeight);
+    rows.push([tr('fRes'), `${P.videoWidth} × ${P.videoHeight}${ar ? ' · ' + ar : ''}`]);
+  }
+  if (P.fileSize > 0) rows.push([tr('fSize'), fmtBytes(P.fileSize)]);
+  if (P.duration > 0) rows.push([tr('fDur'), fmtTime(P.duration)]);
+  if (P.fps > 0) rows.push([tr('fFps'), P.fps.toFixed(2).replace(/\.00$/, '') + ' fps']);
+  if (P.bitrate > 0) rows.push([tr('fBitrate'), fmtBitrate(P.bitrate)]);
+  if (P.videoCodec) {
+    const vc = P.videoCodec.split(' ')[0].toUpperCase() + (P.pixelFormat ? ' · ' + P.pixelFormat : '');
+    rows.push([tr('fVideo'), vc]);
+  }
+  if (P.audioCodec) {
+    const aParts = [P.audioCodec.toUpperCase()];
+    if (P.sampleRate) aParts.push((Math.round(P.sampleRate / 100) / 10) + ' kHz');
+    if (P.channels) aParts.push(P.channels === 2 ? 'Stereo' : P.channels === 1 ? 'Mono' : P.channels + ' ch');
+    rows.push([tr('fAudio'), aParts.join(' · ')]);
+  }
+  grid.innerHTML = rows.length
+    ? rows.map(([k, v]) => `<span>${esc(k)}</span><b title="${esc(v)}">${esc(v)}</b>`).join('')
+    : `<span>—</span><b>—</b>`;
+
+  histSec.hidden = !P.hasVideo;
 }
 
 /* ===== Rendering State ===== */
@@ -1498,6 +1678,7 @@ function renderState() {
   } else if (activeDrawer === 'tracks') {
     renderMediaInfo();
   }
+  if (infoOpen) renderInfoPanel();
 }
 
 function renderChapters() {
@@ -1886,11 +2067,13 @@ window.addEventListener('keydown', e => {
     case 'Escape':
       if (!$('ctxMenu').hidden) closeCtxMenu();
       else if (isFullscreen) send('toggleFullscreen');
+      else if (infoOpen) closeInfo();
       else if (activeDrawer) closeDrawer();
       break;
     case 'Period': if (!P.idle) send('frameStep', { forward: true }); break;
     case 'Comma': if (!P.idle) send('frameStep', { forward: false }); break;
     case 'KeyS': if (!P.idle) send('screenshot'); break;
+    case 'KeyI': toggleInfo(); break;
     case 'KeyT': send('toggleAlwaysOnTop'); break;
     case 'PageUp': send('playPrev'); break;
     case 'PageDown': send('playNext'); break;
@@ -1984,6 +2167,94 @@ function drawViz() {
 }
 requestAnimationFrame(drawViz);
 
+/* ===== Real-Time Dynamic RGB + Luma Color Histogram Canvas ===== */
+const histCanvas = $('histCanvas');
+const histCtx = histCanvas.getContext('2d');
+const HIST_BINS = 128;
+const tgtHistR = new Float32Array(HIST_BINS);
+const tgtHistG = new Float32Array(HIST_BINS);
+const tgtHistB = new Float32Array(HIST_BINS);
+const tgtHistL = new Float32Array(HIST_BINS);
+const curHistR = new Float32Array(HIST_BINS);
+const curHistG = new Float32Array(HIST_BINS);
+const curHistB = new Float32Array(HIST_BINS);
+const curHistL = new Float32Array(HIST_BINS);
+let lastHistW = 0, lastHistH = 0, lastHistDpr = 0;
+
+function drawHistCurve(ctx, arr, w, h, fillStyle, strokeStyle) {
+  const padT = 8, padB = 2;
+  const usableH = h - padT - padB;
+  ctx.beginPath();
+  ctx.moveTo(0, h - padB);
+  for (let i = 0; i < HIST_BINS; i++) {
+    const x = (i / (HIST_BINS - 1)) * w;
+    const y = h - padB - Math.max(0, Math.min(1, arr[i])) * usableH;
+    ctx.lineTo(x, y);
+  }
+  ctx.lineTo(w, h - padB);
+  ctx.closePath();
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+
+  ctx.beginPath();
+  for (let i = 0; i < HIST_BINS; i++) {
+    const x = (i / (HIST_BINS - 1)) * w;
+    const y = h - padB - Math.max(0, Math.min(1, arr[i])) * usableH;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = strokeStyle;
+  ctx.lineWidth = 1.4;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+}
+
+function drawHistogram() {
+  requestAnimationFrame(drawHistogram);
+  if (!infoOpen || $('histSection').hidden) return;
+
+  const rect = histCanvas.getBoundingClientRect();
+  const w = Math.max(120, Math.round(rect.width || 300));
+  const h = Math.max(60, Math.round(rect.height || 126));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (w !== lastHistW || h !== lastHistH || dpr !== lastHistDpr) {
+    lastHistW = w; lastHistH = h; lastHistDpr = dpr;
+    histCanvas.width = Math.round(w * dpr);
+    histCanvas.height = Math.round(h * dpr);
+  }
+
+  for (let i = 0; i < HIST_BINS; i++) {
+    curHistR[i] += (tgtHistR[i] - curHistR[i]) * 0.30;
+    curHistG[i] += (tgtHistG[i] - curHistG[i]) * 0.30;
+    curHistB[i] += (tgtHistB[i] - curHistB[i]) * 0.30;
+    curHistL[i] += (tgtHistL[i] - curHistL[i]) * 0.30;
+  }
+
+  histCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  histCtx.clearRect(0, 0, w, h);
+
+  // Subtle vertical quartile guides
+  const isLight = document.documentElement.dataset.theme === 'light';
+  histCtx.strokeStyle = isLight ? 'rgba(0,0,0,.06)' : 'rgba(255,255,255,.05)';
+  histCtx.lineWidth = 1;
+  for (let q = 1; q <= 3; q++) {
+    const gx = Math.round((w * q) / 4) + 0.5;
+    histCtx.beginPath(); histCtx.moveTo(gx, 0); histCtx.lineTo(gx, h); histCtx.stroke();
+  }
+
+  // Luminance (gray) + R + G + B curves matching Photoshop / Windows Photos color histogram
+  drawHistCurve(histCtx, curHistL, w, h,
+    isLight ? 'rgba(110,110,110,.26)' : 'rgba(175,175,175,.32)',
+    isLight ? 'rgba(100,100,100,.48)' : 'rgba(208,208,208,.50)');
+
+  histCtx.globalCompositeOperation = isLight ? 'multiply' : 'screen';
+  drawHistCurve(histCtx, curHistR, w, h, 'rgba(230,66,56,.46)', '#F25046');
+  drawHistCurve(histCtx, curHistG, w, h, 'rgba(46,196,80,.42)', '#3DD95E');
+  drawHistCurve(histCtx, curHistB, w, h, 'rgba(48,148,255,.46)', '#40A2FF');
+  histCtx.globalCompositeOperation = 'source-over';
+}
+requestAnimationFrame(drawHistogram);
+
 /* ===== Receive Messages from C# Host ===== */
 window.chrome?.webview?.addEventListener('message', e => {
   const m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
@@ -2043,8 +2314,23 @@ window.chrome?.webview?.addEventListener('message', e => {
         lastSpecMs = performance.now();
       }
       break;
+    case 'histogram':
+      if (Array.isArray(m.r) && Array.isArray(m.g) && Array.isArray(m.b) && Array.isArray(m.l)) {
+        const n = Math.min(HIST_BINS, m.r.length);
+        for (let i = 0; i < n; i++) {
+          tgtHistR[i] = (m.r[i] || 0) / 100;
+          tgtHistG[i] = (m.g[i] || 0) / 100;
+          tgtHistB[i] = (m.b[i] || 0) / 100;
+          tgtHistL[i] = (m.l[i] || 0) / 100;
+        }
+      }
+      break;
+    case 'toggleInfo':
+      toggleInfo();
+      break;
     case 'escape':
       if (!$('ctxMenu').hidden) closeCtxMenu();
+      else if (infoOpen) closeInfo();
       else if (activeDrawer) closeDrawer();
       break;
   }
