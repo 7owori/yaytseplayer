@@ -1,0 +1,102 @@
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace YaytsePlayer
+{
+    internal static class Program
+    {
+        public const string PipeName = "YaytsePlayer_SingleInstance_Pipe_v1";
+        private const string MutexName = "YaytsePlayer_SingleInstance_Mutex_v1";
+        private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        private static bool TryForwardToRunningInstance(string[] args)
+        {
+            try
+            {
+                using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                {
+                    client.Connect(600);
+                    using (var sw = new StreamWriter(client, Encoding.UTF8))
+                    {
+                        if (args != null && args.Length > 0)
+                        {
+                            foreach (var a in args) sw.WriteLine(a);
+                        }
+                        else
+                        {
+                            sw.WriteLine("__ACTIVATE__");
+                        }
+                        sw.Flush();
+                    }
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            try
+            {
+                if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+                    SetProcessDPIAware();
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
+
+            bool createdNew;
+            using (var mutex = new Mutex(true, MutexName, out createdNew))
+            {
+                if (!createdNew)
+                {
+                    if (TryForwardToRunningInstance(args))
+                        return;
+                }
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
+                {
+                    LogError("UI ThreadException", e.Exception);
+                };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+                {
+                    LogError("UnhandledException", e.ExceptionObject as Exception);
+                };
+
+                Application.Run(new PlayerForm(args));
+            }
+        }
+
+        public static void LogError(string context, Exception ex)
+        {
+            try
+            {
+                var logPath = Path.Combine(SettingsStore.DataDirectory, "player.log");
+                File.AppendAllText(
+                    logPath,
+                    "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + context + ": " + (ex != null ? ex.ToString() : "null") + Environment.NewLine,
+                    Encoding.UTF8
+                );
+            }
+            catch { }
+        }
+    }
+}

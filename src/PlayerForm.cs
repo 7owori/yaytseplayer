@@ -1,0 +1,1413 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace YaytsePlayer
+{
+    public class PlaylistEntry
+    {
+        public string path { get; set; }
+        public string name { get; set; }
+        public bool isAudio { get; set; }
+    }
+
+    internal sealed class OverlayForm : Form
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MARGINS { public int Left, Right, Top, Bottom; }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
+
+        public OverlayForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.Black;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                // WS_EX_NOREDIRECTIONBITMAP: pure DirectComposition per-pixel alpha transparency over video!
+                cp.ExStyle |= 0x00200000;
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                var m = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+                DwmExtendFrameIntoClientArea(Handle, ref m);
+            }
+            catch { }
+        }
+    }
+
+    public sealed class PlayerForm : Form, IMessageFilter
+    {
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWCP_ROUND = 2;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_SYSKEYDOWN = 0x0104;
+        private const int WM_WINDOWPOSCHANGED = 0x0047;
+        private const int WM_ERASEBKGND = 0x0014;
+        private const int WM_ENTERSIZEMOVE = 0x0231;
+        private const int WM_EXITSIZEMOVE = 0x0232;
+        private const int WM_NCACTIVATE = 0x0086;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr hWnd, ref Point lpPoint);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
+        private static readonly HashSet<string> VideoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".m4v",
+            ".ts", ".m2ts", ".mts", ".vob", ".3gp", ".3g2", ".ogv", ".rm", ".rmvb", ".asf",
+            ".divx", ".f4v", ".mxf", ".gif", ".webp"
+        };
+
+        private static readonly HashSet<string> AudioExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".aac", ".m4a", ".wma", ".alac",
+            ".ape", ".ac3", ".eac3", ".dts", ".aiff", ".aif", ".mka", ".wv", ".mpc", ".amr",
+            ".caf", ".spx", ".mid", ".midi", ".mp2", ".ra", ".tta", ".tak"
+        };
+
+        private static readonly HashSet<string> SubExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".srt", ".ass", ".ssa", ".vtt", ".sub", ".idx", ".lrc"
+        };
+
+        private readonly JavaScriptSerializer _json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+        private readonly string _appDir;
+        private readonly string[] _startupArgs;
+        private readonly PlayerSettings _settings;
+        private readonly MpvEngine _mpv = new MpvEngine();
+        private readonly AudioSpectrumEngine _spectrum = new AudioSpectrumEngine();
+        private readonly UpdateManager _updater;
+        private readonly bool _justUpdated;
+
+        private Icon _videoIcon;
+        private Icon _audioIcon;
+        private Size _savedVideoSize = new Size(1140, 680);
+        private bool _isCompactAudio = false;
+        private bool _wasAudioOnly = false;
+        private bool _audioSpectrumActive = false;
+        private int _lastResizeOverlayTick = 0;
+
+        private Panel _videoPanel;
+        private OverlayForm _overlay;
+        private WebView2 _webView;
+
+        private readonly List<PlaylistEntry> _playlist = new List<PlaylistEntry>();
+        private int _playlistIndex = -1;
+
+        private bool _webReady = false;
+        private bool _mpvReady = false;
+        private bool _inputFocused = false;
+        private bool _isFullscreen = false;
+        private bool _closing = false;
+        private bool _inSizeMove = false;
+        private bool _overlayHiddenForResize = false;
+        private Rectangle _lastOverlayRect = Rectangle.Empty;
+        private Size _sizeBeforeMove = Size.Empty;
+        private volatile bool _pipeRunning = false;
+
+        private FormBorderStyle _prevBorder;
+        private FormWindowState _prevWindowState;
+        private Rectangle _prevBounds;
+
+        private readonly Timer _posSaveTimer = new Timer { Interval = 5000 };
+        private bool _uiUpdateQueued = false;
+
+        public PlayerForm(string[] args)
+        {
+            var rawArgs = args ?? new string[0];
+            bool updatedFlag = false;
+            var fileArgs = new List<string>();
+            foreach (var a in rawArgs)
+            {
+                if (string.Equals(a, "--updated", StringComparison.OrdinalIgnoreCase)) updatedFlag = true;
+                else if (!string.IsNullOrWhiteSpace(a)) fileArgs.Add(a);
+            }
+            _startupArgs = fileArgs.ToArray();
+            _appDir = AppDomain.CurrentDomain.BaseDirectory;
+            _settings = SettingsStore.Load();
+
+            _justUpdated = updatedFlag || (!string.IsNullOrEmpty(_settings.lastSeenVersion) && _settings.lastSeenVersion != UpdateManager.AppVersion);
+            if (_settings.lastSeenVersion != UpdateManager.AppVersion)
+            {
+                _settings.lastSeenVersion = UpdateManager.AppVersion;
+                SettingsStore.Save(_settings);
+            }
+
+            _updater = new UpdateManager(_appDir);
+            _updater.IsAutoUpdateEnabled = delegate { return _settings.autoUpdate; };
+            _updater.IsPlaybackActive = delegate { return _mpvReady && !_mpv.IsIdle && !_mpv.IsPaused; };
+            _updater.GetCurrentMediaPath = delegate { return _mpvReady && !_mpv.IsIdle ? _mpv.CurrentPath : ""; };
+            _updater.StateChanged += OnUpdateStateChanged;
+            _updater.RequestRestartForUpdate += delegate
+            {
+                try
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                        BeginInvoke((Action)delegate { Close(); });
+                }
+                catch { }
+            };
+
+            Text = "ЯйцеПлеер";
+            Width = 1140;
+            Height = 680;
+            MinimumSize = new Size(460, 320);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.Black;
+            KeyPreview = true;
+            AllowDrop = true;
+            TopMost = _settings.alwaysOnTop;
+
+            var icoPath = Path.Combine(_appDir, "assets", "icon.ico");
+            var audioIcoPath = Path.Combine(_appDir, "assets", "icon_audio.ico");
+            if (File.Exists(icoPath)) { try { _videoIcon = new Icon(icoPath); Icon = _videoIcon; } catch { } }
+            if (File.Exists(audioIcoPath)) { try { _audioIcon = new Icon(audioIcoPath); } catch { } }
+
+            // If launched directly with an audio file, start compact immediately with Note icon!
+            if (_startupArgs.Length > 0 && File.Exists(_startupArgs[0]) && IsAudioOnlyExt(_startupArgs[0]))
+            {
+                Width = 560;
+                Height = 410;
+                _isCompactAudio = true;
+                if (_audioIcon != null) Icon = _audioIcon;
+            }
+
+            // Full-window edge-to-edge video surface (100% of client area — zero black bars from UI!)
+            _videoPanel = new NoFlickerPanel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.Black,
+                AllowDrop = true
+            };
+            _videoPanel.DragEnter += Any_DragEnter;
+            _videoPanel.DragDrop += Any_DragDrop;
+            Controls.Add(_videoPanel);
+
+            DragEnter += Any_DragEnter;
+            DragDrop += Any_DragDrop;
+
+            _posSaveTimer.Tick += delegate { SaveCurrentPosition(false); };
+            _posSaveTimer.Start();
+
+            Application.AddMessageFilter(this);
+
+            Load += PlayerForm_Load;
+            FormClosing += PlayerForm_FormClosing;
+        }
+
+        private sealed class NoFlickerPanel : Panel
+        {
+            public NoFlickerPanel()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+                BackColor = Color.Black;
+            }
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    cp.Style |= 0x02000000; // WS_CLIPCHILDREN — prevents flicker over mpv's child HWND while filling exposed borders black
+                    return cp;
+                }
+            }
+            protected override void OnPaint(PaintEventArgs e) { }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |= 0x02000000; // WS_CLIPCHILDREN
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyNativeTitlebarTheme(_settings.theme);
+            try
+            {
+                int round = DWMWCP_ROUND;
+                DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            }
+            catch { }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_ERASEBKGND)
+            {
+                m.Result = (IntPtr)1;
+                return;
+            }
+            // Keep titlebar visually active while user interacts with the owned WebView2 overlay
+            if (m.Msg == WM_NCACTIVATE && m.WParam == IntPtr.Zero && _overlay != null && !_overlay.IsDisposed && m.LParam == _overlay.Handle)
+            {
+                m.WParam = (IntPtr)1;
+            }
+            if (m.Msg == WM_ENTERSIZEMOVE)
+            {
+                _inSizeMove = true;
+                _sizeBeforeMove = ClientSize;
+                _overlayHiddenForResize = false;
+            }
+            else if (m.Msg == WM_EXITSIZEMOVE)
+            {
+                _inSizeMove = false;
+                base.WndProc(ref m);
+                if (_overlayHiddenForResize && _overlay != null && !_overlay.IsDisposed)
+                {
+                    _overlayHiddenForResize = false;
+                    SyncOverlayBounds(true);
+                    _overlay.Visible = true;
+                }
+                else
+                {
+                    SyncOverlayBounds(true);
+                }
+                QueueUiPush();
+                return;
+            }
+
+            base.WndProc(ref m);
+
+            if (m.Msg == WM_WINDOWPOSCHANGED)
+            {
+                SyncOverlayBounds(false);
+            }
+        }
+
+        private void SyncOverlayBounds()
+        {
+            SyncOverlayBounds(true);
+        }
+
+        private void SyncOverlayBounds(bool forceSize)
+        {
+            if (_closing || _overlay == null || _overlay.IsDisposed || !IsHandleCreated) return;
+            if (WindowState == FormWindowState.Minimized || !Visible)
+            {
+                if (_overlay.Visible) _overlay.Visible = false;
+                return;
+            }
+            var pt = Point.Empty;
+            ClientToScreen(Handle, ref pt);
+            int w = Math.Max(1, ClientSize.Width);
+            int h = Math.Max(1, ClientSize.Height);
+            var target = new Rectangle(pt.X, pt.Y, w, h);
+
+            // During active drag-resizing over playing video, avoid stalling GPU with 120Hz WebView2 ResizeBuffers!
+            if (_inSizeMove && !forceSize && (w != _sizeBeforeMove.Width || h != _sizeBeforeMove.Height))
+            {
+                if (_mpvReady && _mpv.CachedHasVideo)
+                {
+                    if (_overlay.Visible)
+                    {
+                        _overlay.Visible = false;
+                        _overlayHiddenForResize = true;
+                    }
+                    return;
+                }
+                // For audio / home screens, throttle WebView2 resize to ~30fps
+                int nowTick = Environment.TickCount;
+                if (unchecked(nowTick - _lastResizeOverlayTick) < 33) return;
+                _lastResizeOverlayTick = nowTick;
+            }
+            if (!_inSizeMove && !_isFullscreen && WindowState == FormWindowState.Normal && !_isCompactAudio && Width >= 640 && Height >= 380)
+            {
+                _savedVideoSize = Size;
+            }
+
+            if (_overlayHiddenForResize && !_inSizeMove)
+                _overlayHiddenForResize = false;
+
+            if (!_overlay.Visible && !_overlayHiddenForResize)
+                _overlay.Show(this);
+
+            if (target == _lastOverlayRect && !forceSize) return;
+            bool sameSize = target.Width == _lastOverlayRect.Width && target.Height == _lastOverlayRect.Height;
+            _lastOverlayRect = target;
+
+            if (_overlay.IsHandleCreated)
+            {
+                uint flags = SWP_NOZORDER | SWP_NOACTIVATE | (sameSize && !forceSize ? SWP_NOSIZE : 0);
+                SetWindowPos(_overlay.Handle, IntPtr.Zero, target.X, target.Y, target.Width, target.Height, flags);
+            }
+            else
+            {
+                _overlay.Bounds = target;
+            }
+        }
+
+        private void ApplyNativeTitlebarTheme(string theme)
+        {
+            int dark = theme == "light" ? 0 : 1;
+            try
+            {
+                if (DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref dark, sizeof(int));
+            }
+            catch { }
+        }
+
+        private async void PlayerForm_Load(object sender, EventArgs e)
+        {
+            var wid = _videoPanel.Handle;
+            try
+            {
+                _mpv.StateChanged += QueueUiPush;
+                _mpv.FileLoaded += OnMpvFileLoaded;
+                _mpv.EndFile += OnMpvEndFile;
+                _mpv.VideoReconfig += OnMpvVideoReconfig;
+                _mpv.Initialize(wid, _settings);
+                _mpv.SetProperty("background-color", "#000000");
+                _mpvReady = true;
+                _spectrum.SpectrumReady += OnSpectrumReady;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Не удалось запустить движок libmpv-2.dll:\n" + ex.Message,
+                    "ЯйцеПлеер",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+            }
+
+            // Create owned transparent WebView2 overlay right on top of the full-window video
+            _overlay = new OverlayForm { Owner = this };
+            _overlay.FormClosing += delegate(object s, FormClosingEventArgs ev)
+            {
+                if (!_closing && ev.CloseReason == CloseReason.UserClosing)
+                {
+                    ev.Cancel = true;
+                    Close();
+                }
+            };
+            _webView = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                DefaultBackgroundColor = Color.Transparent
+            };
+            _overlay.Controls.Add(_webView);
+            SyncOverlayBounds();
+
+            if (_mpvReady && _startupArgs.Length > 0)
+            {
+                var valid = _startupArgs.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray();
+                if (valid.Length > 0) OpenPaths(valid, true);
+            }
+
+            await InitWebViewAsync();
+            StartSingleInstancePipeServer();
+            _updater.StartWatcher();
+        }
+
+        private void StartSingleInstancePipeServer()
+        {
+            _pipeRunning = true;
+            var t = new Thread((ThreadStart)delegate
+            {
+                while (_pipeRunning)
+                {
+                    try
+                    {
+                        using (var server = new NamedPipeServerStream(Program.PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None))
+                        {
+                            server.WaitForConnection();
+                            if (!_pipeRunning) break;
+                            var lines = new List<string>();
+                            using (var sr = new StreamReader(server, Encoding.UTF8))
+                            {
+                                string line;
+                                while ((line = sr.ReadLine()) != null)
+                                    if (!string.IsNullOrWhiteSpace(line)) lines.Add(line);
+                            }
+                            if (!IsDisposed && IsHandleCreated)
+                            {
+                                BeginInvoke((Action)delegate
+                                {
+                                    if (WindowState == FormWindowState.Minimized)
+                                        WindowState = FormWindowState.Normal;
+                                    Activate();
+                                    TopMost = true;
+                                    TopMost = _settings.alwaysOnTop;
+                                    SyncOverlayBounds();
+                                    var paths = lines.Where(l => l != "__ACTIVATE__" && (File.Exists(l) || Directory.Exists(l))).ToArray();
+                                    if (paths.Length > 0) OpenPaths(paths, true);
+                                });
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        if (!_pipeRunning) break;
+                        Thread.Sleep(250);
+                    }
+                }
+            });
+            t.IsBackground = true;
+            t.Name = "SingleInstancePipe";
+            t.Start();
+        }
+
+        private async Task InitWebViewAsync()
+        {
+            var userDataFolder = Path.Combine(SettingsStore.DataDirectory, "WebView2");
+            Exception lastEx = null;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                bool failed = false;
+                try
+                {
+                    var env = await CoreWebView2Environment.CreateAsync(null, userDataFolder);
+                    await _webView.EnsureCoreWebView2Async(env);
+                    lastEx = null;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    lastEx = ex;
+                    failed = true;
+                }
+                if (failed) await Task.Delay(350);
+            }
+            if (lastEx != null)
+            {
+                Program.LogError("InitWebViewAsync", lastEx);
+                MessageBox.Show(
+                    "Не удалось инициализировать WebView2 Runtime:\n" + lastEx.Message,
+                    "ЯйцеПлеер",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
+                return;
+            }
+            try
+            {
+                _webView.DefaultBackgroundColor = Color.Transparent;
+                var core = _webView.CoreWebView2;
+                core.Settings.AreDefaultContextMenusEnabled = false;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+                core.Settings.IsZoomControlEnabled = false;
+                core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+
+                var uiDir = Path.Combine(_appDir, "ui");
+                core.SetVirtualHostNameToFolderMapping(
+                    "app.yaytseplayer",
+                    uiDir,
+                    CoreWebView2HostResourceAccessKind.Allow
+                );
+
+                core.WebMessageReceived += WebView_WebMessageReceived;
+                core.NavigationCompleted += delegate
+                {
+                    _webReady = true;
+                    PushInitPayload();
+                    if (_mpvReady) QueueUiPush();
+                };
+
+                core.Navigate("https://app.yaytseplayer/ui.html");
+            }
+            catch (Exception ex)
+            {
+                Program.LogError("InitWebViewAsync.Config", ex);
+            }
+        }
+
+        private void PlayerForm_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            _closing = true;
+            _pipeRunning = false;
+            try
+            {
+                using (var wake = new NamedPipeClientStream(".", Program.PipeName, PipeDirection.Out))
+                    wake.Connect(50);
+            }
+            catch { }
+            Application.RemoveMessageFilter(this);
+            SaveCurrentPosition(true);
+            _settings.volume = _mpv.CurrentVolume;
+            SettingsStore.Save(_settings);
+            _mpv.Dispose();
+            _spectrum.Dispose();
+            _updater.ApplyPendingOnExitIfNeeded();
+            _updater.Dispose();
+            try { if (_webView != null) _webView.Dispose(); } catch { }
+            try { if (_overlay != null && !_overlay.IsDisposed) _overlay.Close(); } catch { }
+        }
+
+        // ============== Global Keyboard Shortcuts (EN + RU layouts via VK codes) ==============
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != WM_KEYDOWN && m.Msg != WM_SYSKEYDOWN) return false;
+            if (!IsHandleCreated || !Visible) return false;
+            bool isOurs = m.HWnd == Handle || IsChild(Handle, m.HWnd);
+            if (!isOurs && _overlay != null && _overlay.IsHandleCreated)
+                isOurs = m.HWnd == _overlay.Handle || IsChild(_overlay.Handle, m.HWnd);
+            if (!isOurs) return false;
+            if (_inputFocused) return false;
+
+            Keys key = (Keys)(int)m.WParam & Keys.KeyCode;
+            Keys mods = ModifierKeys;
+            bool ctrl = (mods & Keys.Control) != 0;
+            bool shift = (mods & Keys.Shift) != 0;
+            bool alt = (mods & Keys.Alt) != 0;
+
+            if (alt && key == Keys.Enter)
+            {
+                ToggleFullscreen();
+                return true;
+            }
+
+            if (ctrl)
+            {
+                if (key == Keys.O) { ShowOpenFileDialog(false); return true; }
+                if (key == Keys.D0 || key == Keys.NumPad0) { _mpv.ResetTransform(true); return true; }
+                return false;
+            }
+
+            switch (key)
+            {
+                case Keys.Z: AdjustSpeed(-_settings.speedStep); return true;
+                case Keys.C: AdjustSpeed(_settings.speedStep); return true;
+                case Keys.X: ApplySpeed(1.0); return true;
+                case Keys.R: _mpv.RotateBy(shift ? -90 : 90); return true;
+                case Keys.H: _mpv.ToggleFlipH(); return true;
+                case Keys.V: _mpv.ToggleFlipV(); return true;
+                case Keys.Space:
+                case Keys.K:
+                    if (!_mpv.IsIdle) _mpv.TogglePause();
+                    return true;
+                case Keys.Left:
+                    if (!_mpv.IsIdle)
+                    {
+                        if (shift) _mpv.FrameStep(false);
+                        else _mpv.SeekRelative(-15);
+                    }
+                    return true;
+                case Keys.Right:
+                    if (!_mpv.IsIdle)
+                    {
+                        if (shift) _mpv.FrameStep(true);
+                        else _mpv.SeekRelative(15);
+                    }
+                    return true;
+                case Keys.Up: _mpv.SetVolume(_mpv.CurrentVolume + 5, true); return true;
+                case Keys.Down: _mpv.SetVolume(_mpv.CurrentVolume - 5, true); return true;
+                case Keys.M: _mpv.ToggleMute(); return true;
+                case Keys.F:
+                case Keys.F11: ToggleFullscreen(); return true;
+                case Keys.Escape:
+                    if (_isFullscreen) { ToggleFullscreen(); return true; }
+                    PostJson(new { type = "escape" });
+                    return true;
+                case Keys.OemPeriod: if (!_mpv.IsIdle) _mpv.FrameStep(true); return true;
+                case Keys.Oemcomma: if (!_mpv.IsIdle) _mpv.FrameStep(false); return true;
+                case Keys.S: if (!_mpv.IsIdle) TakeScreenshotAndNotify(); return true;
+                case Keys.T: ToggleAlwaysOnTop(); return true;
+                case Keys.PageUp: PlayRelative(-1); return true;
+                case Keys.PageDown: PlayRelative(1); return true;
+                case Keys.D1:
+                    if (shift) { ApplySpeed(0.5); return true; }
+                    SeekPercent(0.1);
+                    return !_mpv.IsIdle;
+                case Keys.D2:
+                    if (shift) { ApplySpeed(1.0); return true; }
+                    SeekPercent(0.2);
+                    return !_mpv.IsIdle;
+                case Keys.D3:
+                    if (shift) { ApplySpeed(1.5); return true; }
+                    SeekPercent(0.3);
+                    return !_mpv.IsIdle;
+                case Keys.D4:
+                    if (shift) { ApplySpeed(2.0); return true; }
+                    SeekPercent(0.4);
+                    return !_mpv.IsIdle;
+                case Keys.D0:
+                    if (Math.Abs(_mpv.CurrentZoom) > 0.01) { _mpv.ResetZoom(true); return true; }
+                    if (!_mpv.IsIdle) { _mpv.SeekAbsolute(0); return true; }
+                    return false;
+            }
+            return false;
+        }
+
+        private void SeekPercent(double pct)
+        {
+            if (_mpv.IsIdle || _mpv.Duration <= 0) return;
+            _mpv.SeekAbsolute(_mpv.Duration * pct);
+        }
+
+        private void ApplySpeed(double speed)
+        {
+            var sp = _mpv.SetSpeed(speed, true);
+            PostJson(new { type = "speedHud", speed = sp });
+        }
+
+        private void AdjustSpeed(double delta)
+        {
+            var sp = _mpv.AdjustSpeed(delta);
+            PostJson(new { type = "speedHud", speed = sp });
+        }
+
+        // ============== Drag & Drop + File Opening ==============
+
+        private void Any_DragEnter(object sender, DragEventArgs e)
+        {
+            if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
+                e.Effect = DragDropEffects.Copy;
+        }
+
+        private void Any_DragDrop(object sender, DragEventArgs e)
+        {
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths != null && paths.Length > 0)
+                OpenPaths(paths, true);
+        }
+
+        private static bool IsSubtitleFile(string path) { return SubExts.Contains(Path.GetExtension(path) ?? ""); }
+        private static bool IsAudioOnlyExt(string path) { return AudioExts.Contains(Path.GetExtension(path) ?? ""); }
+        private static bool IsKnownMedia(string path)
+        {
+            var ext = Path.GetExtension(path) ?? "";
+            return VideoExts.Contains(ext) || AudioExts.Contains(ext);
+        }
+
+        private void OpenPaths(IEnumerable<string> rawPaths, bool replacePlaylist)
+        {
+            var files = new List<string>();
+            var subs = new List<string>();
+
+            foreach (var p in rawPaths)
+            {
+                if (string.IsNullOrWhiteSpace(p)) continue;
+                if (Directory.Exists(p))
+                {
+                    try
+                    {
+                        var dirFiles = Directory.GetFiles(p)
+                            .Where(IsKnownMedia)
+                            .OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase);
+                        files.AddRange(dirFiles);
+                    }
+                    catch { }
+                }
+                else if (File.Exists(p))
+                {
+                    if (IsSubtitleFile(p)) subs.Add(p);
+                    else files.Add(p);
+                }
+            }
+
+            if (subs.Count > 0 && files.Count == 0 && !_mpv.IsIdle)
+            {
+                foreach (var s in subs) _mpv.AddSubtitleFile(s);
+                SendToast(_settings.lang == "en" ? "Subtitles loaded" : "Субтитры подключены");
+                return;
+            }
+
+            if (files.Count == 0) return;
+
+            if (replacePlaylist)
+            {
+                _playlist.Clear();
+                foreach (var f in files)
+                {
+                    _playlist.Add(new PlaylistEntry
+                    {
+                        path = f,
+                        name = Path.GetFileName(f),
+                        isAudio = IsAudioOnlyExt(f)
+                    });
+                }
+                PlayPlaylistIndex(0);
+            }
+            else
+            {
+                int firstAdded = _playlist.Count;
+                foreach (var f in files)
+                {
+                    if (!_playlist.Any(x => string.Equals(x.path, f, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _playlist.Add(new PlaylistEntry
+                        {
+                            path = f,
+                            name = Path.GetFileName(f),
+                            isAudio = IsAudioOnlyExt(f)
+                        });
+                    }
+                }
+                if (_mpv.IsIdle && _playlist.Count > 0) PlayPlaylistIndex(firstAdded < _playlist.Count ? firstAdded : 0);
+                else PushPlaylist();
+            }
+
+            foreach (var s in subs) _mpv.AddSubtitleFile(s);
+        }
+
+        private void PlayPlaylistIndex(int index)
+        {
+            if (index < 0 || index >= _playlist.Count) return;
+            SaveCurrentPosition(false);
+
+            var entry = _playlist[index];
+            if (!File.Exists(entry.path))
+            {
+                SendToast(_settings.lang == "en" ? "File not found" : "Файл не найден");
+                return;
+            }
+
+            _playlistIndex = index;
+            double resumeAt = 0;
+            double savedPos;
+            if (_settings.rememberPosition && _settings.positions.TryGetValue(entry.path, out savedPos))
+                resumeAt = savedPos;
+
+            _mpv.LoadFile(entry.path, resumeAt);
+            Text = entry.name + " — ЯйцеПлеер";
+            PushPlaylist();
+            QueueUiPush();
+        }
+
+        private void PlayRelative(int delta)
+        {
+            if (_playlist.Count == 0) return;
+            int next = _playlistIndex + delta;
+            if (next < 0) next = _settings.loopMode == "all" ? _playlist.Count - 1 : 0;
+            if (next >= _playlist.Count)
+            {
+                if (_settings.loopMode == "all") next = 0;
+                else return;
+            }
+            PlayPlaylistIndex(next);
+        }
+
+        private IWin32Window DialogOwner()
+        {
+            return (_overlay != null && !_overlay.IsDisposed && _overlay.Visible) ? (IWin32Window)_overlay : this;
+        }
+
+        private void ShowOpenFileDialog(bool append)
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = _settings.lang == "en" ? "Open media files" : "Открыть видео или аудио";
+                dlg.Multiselect = true;
+                dlg.Filter =
+                    "Все медиафайлы|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka|" +
+                    "Видео|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.rmvb;*.asf;*.mxf|" +
+                    "Аудио|*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka;*.wv;*.mpc|" +
+                    "Все файлы (*.*)|*.*";
+                if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && dlg.FileNames.Length > 0)
+                    OpenPaths(dlg.FileNames, !append);
+            }
+        }
+
+        private void ShowOpenFolderDialog()
+        {
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = _settings.lang == "en" ? "Choose a folder with media files" : "Выбери папку с видео или музыкой";
+                if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                    OpenPaths(new[] { dlg.SelectedPath }, true);
+            }
+        }
+
+        private void ShowOpenSubtitleDialog()
+        {
+            using (var dlg = new OpenFileDialog())
+            {
+                dlg.Title = _settings.lang == "en" ? "Load subtitle file" : "Выбрать файл субтитров";
+                dlg.Filter = "Субтитры|*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.lrc|Все файлы (*.*)|*.*";
+                if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && File.Exists(dlg.FileName))
+                {
+                    _mpv.AddSubtitleFile(dlg.FileName);
+                    SendToast(_settings.lang == "en" ? "Subtitles loaded" : "Субтитры подключены");
+                }
+            }
+        }
+
+        private void PickScreenshotDir()
+        {
+            using (var dlg = new FolderBrowserDialog())
+            {
+                dlg.SelectedPath = _settings.screenshotDir;
+                dlg.Description = _settings.lang == "en" ? "Choose folder for screenshots" : "Выбери папку для снимков экрана";
+                if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
+                {
+                    _settings.screenshotDir = dlg.SelectedPath;
+                    _mpv.SetScreenshotDir(_settings.screenshotDir);
+                    SettingsStore.Save(_settings);
+                    PushSettings();
+                }
+            }
+        }
+
+        private void OpenScreenshotDir()
+        {
+            try
+            {
+                Directory.CreateDirectory(_settings.screenshotDir);
+                Process.Start("explorer.exe", "\"" + _settings.screenshotDir + "\"");
+            }
+            catch { }
+        }
+
+        // ============== Fullscreen ==============
+
+        private void ToggleFullscreen()
+        {
+            if (!_isFullscreen)
+            {
+                _prevBorder = FormBorderStyle;
+                _prevWindowState = WindowState;
+                _prevBounds = Bounds;
+
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Normal;
+                Bounds = Screen.FromControl(this).Bounds;
+                _isFullscreen = true;
+            }
+            else
+            {
+                _isFullscreen = false;
+                FormBorderStyle = _prevBorder;
+                Bounds = _prevBounds;
+                WindowState = _prevWindowState;
+            }
+            SyncOverlayBounds();
+            PostJson(new { type = "fullscreen", fullscreen = _isFullscreen });
+        }
+
+        private void ToggleAlwaysOnTop()
+        {
+            _settings.alwaysOnTop = !_settings.alwaysOnTop;
+            TopMost = _settings.alwaysOnTop;
+            if (_overlay != null && !_overlay.IsDisposed) _overlay.TopMost = _settings.alwaysOnTop;
+            SettingsStore.Save(_settings);
+            _mpv.ShowOsd(_settings.alwaysOnTop ? "Поверх всех окон: вкл." : "Поверх всех окон: выкл.", 1200);
+            PushSettings();
+        }
+
+        private void TakeScreenshotAndNotify()
+        {
+            var file = _mpv.TakeScreenshot();
+            PostJson(new
+            {
+                type = "toast",
+                text = (_settings.lang == "en" ? "Saved: " : "Снимок: ") + Path.GetFileName(file),
+                action = "openScreenshotDir",
+                actionLabel = _settings.lang == "en" ? "Open folder" : "Открыть папку"
+            });
+        }
+
+        // ============== MPV Callbacks ==============
+
+        private void OnMpvFileLoaded()
+        {
+            if (IsDisposed) return;
+            BeginInvoke((Action)delegate
+            {
+                SaveCurrentPosition(false);
+                QueueUiPush();
+            });
+        }
+
+        private void OnMpvVideoReconfig()
+        {
+            if (IsDisposed || _inSizeMove) return;
+            BeginInvoke((Action)delegate { QueueUiPush(); });
+        }
+
+        private void OnMpvEndFile(int reason)
+        {
+            if (IsDisposed || reason != 0) return;
+            BeginInvoke((Action)delegate
+            {
+                if (_settings.loopMode == "one")
+                {
+                    _mpv.SeekAbsolute(0);
+                    _mpv.SetPaused(false);
+                    return;
+                }
+                if (_playlistIndex >= 0 && _playlistIndex + 1 < _playlist.Count)
+                    PlayPlaylistIndex(_playlistIndex + 1);
+                else if (_settings.loopMode == "all" && _playlist.Count > 0)
+                    PlayPlaylistIndex(0);
+            });
+        }
+
+        private void SaveCurrentPosition(bool force)
+        {
+            if (!_mpvReady || _mpv.IsIdle || string.IsNullOrEmpty(_mpv.CurrentPath)) return;
+            var snap = _mpv.GetSnapshot();
+            if (!force && snap.duration <= 0) return;
+            SettingsStore.TouchRecent(_settings, snap.path, snap.duration, snap.timePos, !snap.hasVideo);
+        }
+
+        // ============== WebView2 Bridge ==============
+
+        private void WebView_WebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                if (e.AdditionalObjects != null && e.AdditionalObjects.Count > 0)
+                {
+                    var dropped = new List<string>();
+                    foreach (var obj in e.AdditionalObjects)
+                    {
+                        var f = obj as CoreWebView2File;
+                        if (f != null && !string.IsNullOrEmpty(f.Path))
+                            dropped.Add(f.Path);
+                    }
+                    if (dropped.Count > 0)
+                    {
+                        OpenPaths(dropped, true);
+                        return;
+                    }
+                }
+
+                var raw = e.TryGetWebMessageAsString();
+                if (string.IsNullOrWhiteSpace(raw)) return;
+                var msg = _json.Deserialize<Dictionary<string, object>>(raw);
+                if (msg == null || !msg.ContainsKey("cmd")) return;
+                var cmd = Convert.ToString(msg["cmd"]);
+
+                switch (cmd)
+                {
+                    case "ready":
+                        PushInitPayload();
+                        break;
+                    case "inputFocus":
+                        _inputFocused = ToBool(msg, "focused");
+                        break;
+                    case "openFile":
+                        bool appendFile = ToBool(msg, "append");
+                        BeginInvoke((Action)delegate { ShowOpenFileDialog(appendFile); });
+                        break;
+                    case "openFolder":
+                        BeginInvoke((Action)delegate { ShowOpenFolderDialog(); });
+                        break;
+                    case "openSubtitle":
+                        BeginInvoke((Action)delegate { ShowOpenSubtitleDialog(); });
+                        break;
+                    case "openScreenshotDir":
+                        BeginInvoke((Action)delegate { OpenScreenshotDir(); });
+                        break;
+                    case "pickScreenshotDir":
+                        BeginInvoke((Action)delegate { PickScreenshotDir(); });
+                        break;
+                    case "openDefaultApps":
+                        BeginInvoke((Action)delegate
+                        {
+                            try { Process.Start("ms-settings:defaultapps?registeredAppUser=YaytsePlayer"); }
+                            catch
+                            {
+                                try { Process.Start("ms-settings:defaultapps"); } catch { }
+                            }
+                        });
+                        break;
+                    case "openPath":
+                        var p = ToStr(msg, "path");
+                        if (!string.IsNullOrEmpty(p)) OpenPaths(new[] { p }, true);
+                        break;
+                    case "togglePause":
+                        _mpv.TogglePause();
+                        break;
+                    case "stop":
+                        SaveCurrentPosition(true);
+                        _mpv.Stop();
+                        Text = "ЯйцеПлеер";
+                        QueueUiPush();
+                        break;
+                    case "seek":
+                        _mpv.SeekAbsolute(ToDouble(msg, "seconds"));
+                        break;
+                    case "seekRel":
+                        _mpv.SeekRelative(ToDouble(msg, "delta"));
+                        break;
+                    case "seekPercent":
+                        SeekPercent(ToDouble(msg, "pct"));
+                        break;
+                    case "setSpeed":
+                        ApplySpeed(ToDouble(msg, "speed"));
+                        break;
+                    case "adjustSpeed":
+                        AdjustSpeed(ToDouble(msg, "delta"));
+                        break;
+                    case "setVolume":
+                        _mpv.SetVolume(ToDouble(msg, "volume"), false);
+                        _settings.volume = _mpv.CurrentVolume;
+                        break;
+                    case "volDelta":
+                        _mpv.SetVolume(_mpv.CurrentVolume + ToDouble(msg, "delta"), true);
+                        break;
+                    case "toggleMute":
+                        _mpv.ToggleMute();
+                        break;
+                    case "rotateBy":
+                        _mpv.RotateBy(ToInt(msg, "deg"));
+                        break;
+                    case "setRotation":
+                        _mpv.SetRotation(ToInt(msg, "deg"));
+                        break;
+                    case "flipH":
+                        _mpv.ToggleFlipH();
+                        break;
+                    case "flipV":
+                        _mpv.ToggleFlipV();
+                        break;
+                    case "adjustZoom":
+                        _mpv.AdjustZoom(ToDouble(msg, "delta"));
+                        break;
+                    case "setPan":
+                        _mpv.SetPan(ToDouble(msg, "x"), ToDouble(msg, "y"));
+                        break;
+                    case "adjustPan":
+                        _mpv.AdjustPan(ToDouble(msg, "dx"), ToDouble(msg, "dy"));
+                        break;
+                    case "resetZoom":
+                        _mpv.ResetZoom(true);
+                        break;
+                    case "resetTransform":
+                        _mpv.ResetTransform(true);
+                        break;
+                    case "setAudioTrack":
+                        _mpv.SetAudioTrack(ToStr(msg, "id"));
+                        break;
+                    case "setSubTrack":
+                        _mpv.SetSubTrack(ToStr(msg, "id"));
+                        break;
+                    case "frameStep":
+                        _mpv.FrameStep(ToBool(msg, "forward"));
+                        break;
+                    case "screenshot":
+                        TakeScreenshotAndNotify();
+                        break;
+                    case "toggleFullscreen":
+                        ToggleFullscreen();
+                        break;
+                    case "toggleAlwaysOnTop":
+                        ToggleAlwaysOnTop();
+                        break;
+                    case "playIndex":
+                        PlayPlaylistIndex(ToInt(msg, "index"));
+                        break;
+                    case "playPrev":
+                        PlayRelative(-1);
+                        break;
+                    case "playNext":
+                        PlayRelative(1);
+                        break;
+                    case "removePlaylistIndex":
+                        int ri = ToInt(msg, "index");
+                        if (ri >= 0 && ri < _playlist.Count)
+                        {
+                            _playlist.RemoveAt(ri);
+                            if (ri < _playlistIndex) _playlistIndex--;
+                            else if (ri == _playlistIndex) _playlistIndex = Math.Min(_playlistIndex, _playlist.Count - 1);
+                            PushPlaylist();
+                        }
+                        break;
+                    case "clearPlaylist":
+                        _playlist.Clear();
+                        _playlistIndex = -1;
+                        PushPlaylist();
+                        break;
+                    case "clearRecent":
+                        _settings.recent.Clear();
+                        _settings.positions.Clear();
+                        SettingsStore.Save(_settings);
+                        PushSettings();
+                        break;
+                    case "setSetting":
+                        ApplySetting(ToStr(msg, "key"), msg.ContainsKey("value") ? msg["value"] : null);
+                        break;
+                    case "checkUpdate":
+                        _updater.CheckOrInstallAsync(ToBool(msg, "apply"));
+                        break;
+                    case "openReleases":
+                        BeginInvoke((Action)delegate
+                        {
+                            try { Process.Start("https://github.com/" + UpdateManager.Repo + "/releases/latest"); } catch { }
+                        });
+                        break;
+                }
+            }
+            catch { }
+        }
+
+        private void ApplySetting(string key, object val)
+        {
+            switch (key)
+            {
+                case "theme":
+                    var t = Convert.ToString(val) == "light" ? "light" : "dark";
+                    _settings.theme = t;
+                    ApplyNativeTitlebarTheme(t);
+                    break;
+                case "lang":
+                    _settings.lang = Convert.ToString(val) == "en" ? "en" : "ru";
+                    break;
+                case "pitchCorrection":
+                    _settings.pitchCorrection = Convert.ToBoolean(val);
+                    _mpv.SetPitchCorrection(_settings.pitchCorrection);
+                    break;
+                case "hwdec":
+                    _settings.hwdec = Convert.ToBoolean(val);
+                    _mpv.SetHwDec(_settings.hwdec);
+                    break;
+                case "rememberPosition":
+                    _settings.rememberPosition = Convert.ToBoolean(val);
+                    break;
+                case "alwaysOnTop":
+                    _settings.alwaysOnTop = Convert.ToBoolean(val);
+                    TopMost = _settings.alwaysOnTop;
+                    if (_overlay != null && !_overlay.IsDisposed) _overlay.TopMost = _settings.alwaysOnTop;
+                    break;
+                case "autoUpdate":
+                    _settings.autoUpdate = Convert.ToBoolean(val);
+                    break;
+                case "loopMode":
+                    var lm = Convert.ToString(val);
+                    if (lm == "off" || lm == "one" || lm == "all") _settings.loopMode = lm;
+                    break;
+                case "speedStep":
+                    double step = Convert.ToDouble(val, CultureInfo.InvariantCulture);
+                    if (step >= 0.05 && step <= 0.5) _settings.speedStep = Math.Round(step, 2);
+                    break;
+            }
+            SettingsStore.Save(_settings);
+            PushSettings();
+        }
+
+        private void OnUpdateStateChanged(UpdateSnapshot snap)
+        {
+            if (!_webReady || IsDisposed) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (!_webReady || IsDisposed) return;
+                    PostJson(new { type = "update", update = snap });
+                });
+            }
+            catch { }
+        }
+
+        private void OnSpectrumReady(int[] bands, int rms)
+        {
+            if (!_webReady || IsDisposed || !_audioSpectrumActive) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (!_webReady || IsDisposed || !_audioSpectrumActive) return;
+                    PostJson(new { type = "spectrum", bands = bands, rms = rms });
+                });
+            }
+            catch { }
+        }
+
+        private void UpdateAudioMode(MpvStateSnapshot snap)
+        {
+            bool isAudio = !snap.idle && !snap.hasVideo && snap.hasAudio;
+            bool isVideo = !snap.idle && snap.hasVideo;
+
+            // Dynamic window/taskbar icon (Fried Egg + Note for Audio, Fried Egg + Play for Video/Home!)
+            if (isAudio && _audioIcon != null && Icon != _audioIcon)
+                Icon = _audioIcon;
+            else if (!isAudio && _videoIcon != null && Icon != _videoIcon)
+                Icon = _videoIcon;
+
+            // Real WASAPI Process Loopback FFT runs ONLY in audio mode
+            if (isAudio && !_audioSpectrumActive)
+            {
+                _audioSpectrumActive = true;
+                _spectrum.Start();
+            }
+            else if (!isAudio && _audioSpectrumActive)
+            {
+                _audioSpectrumActive = false;
+                _spectrum.Stop();
+            }
+
+            // Compact window sizing for audio files vs full size for video files
+            if (isAudio && !_wasAudioOnly)
+            {
+                _wasAudioOnly = true;
+                if (!_isFullscreen && !_isCompactAudio)
+                {
+                    if (WindowState == FormWindowState.Normal && Width >= 640) _savedVideoSize = Size;
+                    if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
+                    var cx = Left + Width / 2;
+                    var cy = Top + Height / 2;
+                    _isCompactAudio = true;
+                    Size = new Size(560, 410);
+                    var wa = Screen.FromControl(this).WorkingArea;
+                    Location = new Point(
+                        Math.Max(wa.Left, Math.Min(wa.Right - Width, cx - Width / 2)),
+                        Math.Max(wa.Top, Math.Min(wa.Bottom - Height, cy - Height / 2))
+                    );
+                    SyncOverlayBounds(true);
+                }
+            }
+            else if (isVideo)
+            {
+                _wasAudioOnly = false;
+                if (_isCompactAudio && !_isFullscreen)
+                {
+                    _isCompactAudio = false;
+                    var cx = Left + Width / 2;
+                    var cy = Top + Height / 2;
+                    Size = _savedVideoSize;
+                    var wa = Screen.FromControl(this).WorkingArea;
+                    Location = new Point(
+                        Math.Max(wa.Left, Math.Min(wa.Right - Width, cx - Width / 2)),
+                        Math.Max(wa.Top, Math.Min(wa.Bottom - Height, cy - Height / 2))
+                    );
+                    SyncOverlayBounds(true);
+                }
+            }
+            else if (snap.idle && _wasAudioOnly)
+            {
+                _wasAudioOnly = false;
+                if (_isCompactAudio && !_isFullscreen)
+                {
+                    _isCompactAudio = false;
+                    Size = _savedVideoSize;
+                    SyncOverlayBounds(true);
+                }
+            }
+        }
+
+        private void QueueUiPush()
+        {
+            if (!_webReady || IsDisposed) return;
+            if (_uiUpdateQueued) return;
+            _uiUpdateQueued = true;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    _uiUpdateQueued = false;
+                    if (IsDisposed || !_webReady) return;
+                    var snap = _mpv.GetSnapshot();
+                    UpdateAudioMode(snap);
+                    PostJson(new { type = "state", state = snap });
+                });
+            }
+            catch { _uiUpdateQueued = false; }
+        }
+
+        private void PushInitPayload()
+        {
+            if (!_webReady) return;
+            PostJson(new
+            {
+                type = "init",
+                version = UpdateManager.AppVersion,
+                updated = _justUpdated,
+                update = _updater.GetSnapshot(),
+                settings = _settings,
+                playlist = _playlist,
+                playlistIndex = _playlistIndex,
+                state = _mpvReady ? _mpv.GetSnapshot() : new MpvStateSnapshot(),
+                fullscreen = _isFullscreen
+            });
+        }
+
+        private void PushSettings()
+        {
+            PostJson(new { type = "settings", settings = _settings });
+        }
+
+        private void PushPlaylist()
+        {
+            PostJson(new { type = "playlist", playlist = _playlist, playlistIndex = _playlistIndex });
+        }
+
+        private void SendToast(string text)
+        {
+            PostJson(new { type = "toast", text = text });
+        }
+
+        private void PostJson(object payload)
+        {
+            if (!_webReady || _webView == null || _webView.CoreWebView2 == null || IsDisposed) return;
+            try
+            {
+                var json = _json.Serialize(payload);
+                _webView.CoreWebView2.PostWebMessageAsJson(json);
+            }
+            catch { }
+        }
+
+        private static int ToInt(Dictionary<string, object> d, string k)
+        {
+            return d.ContainsKey(k) && d[k] != null ? Convert.ToInt32(d[k], CultureInfo.InvariantCulture) : 0;
+        }
+
+        private static double ToDouble(Dictionary<string, object> d, string k)
+        {
+            return d.ContainsKey(k) && d[k] != null ? Convert.ToDouble(d[k], CultureInfo.InvariantCulture) : 0;
+        }
+
+        private static bool ToBool(Dictionary<string, object> d, string k)
+        {
+            return d.ContainsKey(k) && d[k] != null && Convert.ToBoolean(d[k], CultureInfo.InvariantCulture);
+        }
+
+        private static string ToStr(Dictionary<string, object> d, string k)
+        {
+            return d.ContainsKey(k) && d[k] != null ? Convert.ToString(d[k], CultureInfo.InvariantCulture) : "";
+        }
+    }
+}

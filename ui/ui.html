@@ -1,0 +1,1992 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<title>ЯйцеПлеер</title>
+<style>
+@font-face{font-family:'Inter Tight';src:url('fonts/InterTight.ttf');font-weight:100 900;font-display:swap}
+@font-face{font-family:'IBM Plex Mono';src:url('fonts/IBMPlexMono-Regular.ttf');font-weight:400;font-display:swap}
+@font-face{font-family:'IBM Plex Mono';src:url('fonts/IBMPlexMono-Medium.ttf');font-weight:500;font-display:swap}
+
+/* ===== 100% Monochrome Design System (Zero Accent Colors!) ===== */
+:root{
+  color-scheme:dark;
+  --tint:255,255,255;
+  --bg:#161616;
+  --deep:#1E1E1E;
+  --card:#242424;
+  --pop:rgba(24,24,24,.88);
+  --barBg:rgba(18,18,18,.68);
+  --drawerBg:rgba(20,20,20,.88);
+  --line:rgba(255,255,255,.095);
+  --title:#EDEDED;
+  --ink:#D4D4D4;
+  --muted:#969696;
+  --dim:#707070;
+  --well:rgba(255,255,255,.06);
+  --hover:rgba(255,255,255,.10);
+  --pressed:rgba(255,255,255,.16);
+  --edge:inset 0 0 0 1px rgba(255,255,255,.10);
+  --shadow:0 16px 42px rgba(0,0,0,.55);
+  --monoFill:#E6E6E6;
+  --monoOnFill:#141414;
+  --monoSoft:rgba(255,255,255,.16);
+  --monoEdge:rgba(255,255,255,.32);
+  --trackBg:rgba(255,255,255,.20);
+  --trackFill:#B5B5B5;
+  --trackFillHi:#DCDCDC;
+  --sans:"Segoe UI Variable Text","Segoe UI",'Inter Tight',sans-serif;
+  --mono:'IBM Plex Mono',"Cascadia Mono",Consolas,monospace;
+}
+
+html[data-theme=light]{
+  color-scheme:light;
+  --tint:0,0,0;
+  --bg:#F5F5F3;
+  --deep:#ECECE9;
+  --card:#FFFFFF;
+  --pop:rgba(250,250,248,.92);
+  --barBg:rgba(246,246,244,.76);
+  --drawerBg:rgba(248,248,246,.92);
+  --line:rgba(0,0,0,.095);
+  --title:#181818;
+  --ink:#2C2C2C;
+  --muted:#666666;
+  --dim:#8C8C8C;
+  --well:rgba(0,0,0,.055);
+  --hover:rgba(0,0,0,.085);
+  --pressed:rgba(0,0,0,.14);
+  --edge:inset 0 0 0 1px rgba(0,0,0,.11);
+  --shadow:0 14px 36px rgba(0,0,0,.16);
+  --monoFill:#242424;
+  --monoOnFill:#F5F5F5;
+  --monoSoft:rgba(0,0,0,.12);
+  --monoEdge:rgba(0,0,0,.26);
+  --trackBg:rgba(0,0,0,.16);
+  --trackFill:#6B6B6B;
+  --trackFillHi:#3A3A3A;
+}
+
+html[data-theme=light] .eggWhite{fill:#FFFFFF;stroke:rgba(0,0,0,.14);stroke-width:2.4}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:rgba(var(--tint),.2) transparent}
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-thumb{background:rgba(var(--tint),.2);border-radius:999px}
+::-webkit-scrollbar-track{background:transparent}
+html,body{height:100%;width:100%;overflow:hidden;background:transparent;color:var(--ink);font-family:var(--sans);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:disabled{opacity:.35;cursor:default}
+[hidden]{display:none!important}
+:focus-visible{outline:1.5px solid var(--monoEdge);outline-offset:2px}
+
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+::view-transition-new(root){z-index:2}
+
+/* ===== Fullscreen Transparent Video Interaction Layer ===== */
+#videoHitLayer{
+  position:fixed;inset:0;z-index:1;background:transparent;
+}
+#videoHitLayer.zoomable{cursor:grab}
+#videoHitLayer.panning{cursor:grabbing}
+body.uiHidden #videoHitLayer{cursor:none!important}
+
+/* Subtle bottom dark scrim over video ONLY when controls are visible (keeps light scenes readable) */
+#bottomScrim{
+  position:fixed;left:0;right:0;bottom:0;height:140px;z-index:5;pointer-events:none;
+  background:linear-gradient(to top,rgba(0,0,0,.52),transparent);
+  opacity:0;transition:opacity .32s ease;
+}
+body.videoMode:not(.uiHidden) #bottomScrim{opacity:1}
+
+/* ===== Drop Overlay ===== */
+#dropOverlay{
+  position:fixed;inset:14px;z-index:60;pointer-events:none;
+  border:2px dashed rgba(var(--tint),.45);border-radius:22px;
+  background:rgba(16,16,16,.55);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  opacity:0;transition:opacity .15s;
+}
+#dropOverlay.show{opacity:1}
+#dropOverlay b{font:600 19px var(--sans);color:#F0F0F0}
+#dropOverlay span{font:13.5px var(--sans);color:#B0B0B0}
+
+/* ===== Opaque Home & Audio Screens (hidden when video is active!) ===== */
+#homeView,#audioView{
+  position:fixed;inset:0;z-index:3;background:var(--bg);
+  transition:background .15s;
+}
+#homeView{
+  overflow-y:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:28px 28px 118px;gap:20px;
+}
+.hero{
+  display:flex;flex-direction:column;align-items:center;text-align:center;
+  max-width:560px;width:100%;animation:rise .26s cubic-bezier(.2,.7,.3,1);
+}
+#heroEgg{width:104px;height:104px;cursor:pointer;display:grid;place-items:center;margin-bottom:8px}
+#heroEgg svg{width:98px;height:98px;display:block;transform-origin:50% 85%}
+#heroEgg.bounce svg{animation:eggJump .7s both}
+#heroEgg.wobble svg{animation:eggWobble .5s ease-in-out}
+.hero h1{font:700 33px/1.15 var(--sans);letter-spacing:-.02em;color:var(--title)}
+.hero p{margin-top:8px;font:14.5px/1.45 var(--sans);color:var(--muted)}
+.heroBtns{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:20px}
+
+.act{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  height:42px;padding:0 22px;border-radius:999px;
+  background:var(--card);box-shadow:var(--edge);
+  font:500 14.5px var(--sans);color:var(--ink);white-space:nowrap;
+  transition:background .12s,transform .08s;
+}
+.act:hover{background:var(--pressed)}
+.act:active{transform:scale(.97)}
+.act.primary{
+  height:44px;padding:0 26px;background:var(--monoFill);color:var(--monoOnFill);
+  box-shadow:none;font-weight:600;
+}
+.act.primary:hover{opacity:.9}
+.act svg{width:15px;height:15px;flex:none}
+
+.dropHint{
+  margin-top:16px;width:100%;max-width:480px;padding:13px 18px;
+  border-radius:16px;border:1.5px dashed var(--line);background:var(--well);
+  font:13px/1.45 var(--sans);color:var(--dim);
+}
+.dropHint strong{color:var(--muted);font-weight:500}
+
+.hotkeyStrip{
+  display:flex;flex-wrap:wrap;justify-content:center;gap:8px 14px;
+  max-width:700px;font:12.5px var(--sans);color:var(--dim);
+}
+.hotkeyStrip span{display:inline-flex;align-items:center;gap:5px}
+kbd{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:22px;height:22px;padding:0 6px;border-radius:7px;
+  background:var(--card);box-shadow:var(--edge);
+  font:500 11px/1 var(--mono);color:var(--ink);
+}
+
+#recentBox{width:100%;max-width:600px;display:flex;flex-direction:column;gap:8px}
+.secHead{display:flex;align-items:center;justify-content:space-between;padding:0 6px}
+.secHead span{font:600 12px var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+#recentList{display:flex;flex-direction:column;border-radius:16px;overflow:hidden;background:var(--card);box-shadow:var(--edge)}
+.rrow{
+  display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;
+  padding:10px 14px;text-align:left;border-bottom:1px solid var(--line);transition:background .1s;
+}
+.rrow:last-child{border-bottom:0}
+.rrow:hover{background:var(--hover)}
+.rrow .rico{width:20px;height:20px;display:grid;place-items:center;color:var(--muted)}
+.rrow .rinfo{min-width:0;display:flex;flex-direction:column;gap:4px}
+.rrow .rname{font:500 13.5px/1.25 var(--sans);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrow .rprog{height:3px;border-radius:999px;background:var(--trackBg);overflow:hidden;max-width:160px}
+.rrow .rprog i{display:block;height:100%;background:var(--trackFill);border-radius:999px}
+.rrow .rmeta{font:12px var(--mono);color:var(--dim);white-space:nowrap}
+
+/* ===== Audio-Only Stage (Compact Monochrome + Real FFT) ===== */
+#audioView{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:22px 24px 104px;gap:14px;text-align:center;
+}
+.audioDisc{
+  width:136px;height:136px;border-radius:50%;
+  background:var(--card);box-shadow:var(--edge),0 14px 36px rgba(0,0,0,.28);
+  display:grid;place-items:center;position:relative;cursor:pointer;
+  transition:width .24s ease,height .24s ease,transform .08s ease;
+}
+.audioDisc:active{transform:scale(.95)}
+.audioDiscRing{
+  position:absolute;inset:-9px;border-radius:50%;pointer-events:none;
+  border:1.5px solid rgba(var(--tint),.22);
+  opacity:0;transform:scale(.96);will-change:transform,opacity;
+}
+.audioDisc svg{width:80px;height:80px;will-change:transform;transition:width .24s ease,height .24s ease}
+#audioTitle{font:700 20px/1.25 var(--sans);color:var(--title);max-width:min(540px,88vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#audioSub{font:12.5px var(--mono);color:var(--muted)}
+#vizCanvas{width:min(440px,86vw);height:68px;display:block}
+#audioSpeedPill{
+  padding:4px 12px;border-radius:999px;font:600 12px var(--mono);
+  background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1px var(--monoEdge);
+}
+@media (max-height:460px){
+  #audioView{padding:14px 20px 92px;gap:9px}
+  .audioDisc{width:104px;height:104px}
+  .audioDisc svg{width:62px;height:62px}
+  #audioTitle{font-size:17px}
+  #audioSub{font-size:11.5px}
+  #vizCanvas{height:54px}
+}
+
+/* ===== Smoothly Sliding Translucent Right Settings Drawer ===== */
+#sideDrawer{
+  position:fixed;top:12px;right:12px;bottom:104px;width:min(332px,calc(100vw - 24px));z-index:25;
+  display:flex;flex-direction:column;border-radius:20px;overflow:hidden;
+  background:var(--drawerBg);box-shadow:var(--shadow),var(--edge);
+  transform:translateX(calc(100% + 26px));opacity:0;pointer-events:none;
+  transition:transform .28s cubic-bezier(.22,1,.36,1),opacity .22s ease;
+}
+#sideDrawer.open{
+  transform:translateX(0);opacity:1;pointer-events:auto;
+}
+body.uiHidden #sideDrawer:not(.open){pointer-events:none}
+
+.drawerHead{
+  flex:none;display:flex;align-items:center;gap:6px;
+  padding:12px 12px 10px;border-bottom:1px solid var(--line);
+}
+.drawerTabs{display:flex;gap:3px;flex:1;padding:3px;border-radius:999px;background:var(--well)}
+.dtab{
+  flex:1;padding:6px 8px;border-radius:999px;font:500 12.5px var(--sans);color:var(--muted);
+  transition:background .14s,color .14s;text-align:center;
+}
+.dtab:hover{color:var(--ink)}
+.dtab.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1px rgba(var(--tint),.14)}
+.drawerClose{
+  width:30px;height:30px;border-radius:999px;display:grid;place-items:center;
+  color:var(--muted);font-size:18px;line-height:1;background:var(--well);
+  transition:background .12s,color .12s;
+}
+.drawerClose:hover{background:var(--hover);color:var(--title)}
+
+.drawerBody{flex:1;min-height:0;overflow-y:auto;padding:12px 14px}
+
+.chip{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:30px;padding:0 12px;border-radius:999px;
+  font:500 12.5px/1 var(--sans);white-space:nowrap;
+  color:var(--ink);background:var(--well);box-shadow:var(--edge);
+  transition:background .12s,color .12s,transform .08s;
+}
+.chip:hover{background:var(--hover);color:var(--title)}
+.chip:active{transform:scale(.96)}
+.chip.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1px var(--monoEdge)}
+
+.link{
+  padding:5px 10px;border-radius:999px;font:500 12.5px var(--sans);color:var(--muted);
+  transition:background .1s,color .1s;white-space:nowrap;
+}
+.link:hover{background:var(--hover);color:var(--title)}
+
+/* Settings rows (100% monochrome + egg toggles) */
+.srow{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 2px;border-bottom:1px solid var(--line);font-size:13.5px;
+}
+.srow>span{color:var(--ink)}
+.srowStack{display:flex;flex-direction:column;gap:7px;padding:10px 2px;border-bottom:1px solid var(--line);font-size:13.5px}
+.srowTop{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pathVal{
+  font:11.5px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  padding:6px 11px;border-radius:10px;background:var(--well);box-shadow:var(--edge);
+}
+.pill{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--well)}
+.pill button{
+  display:grid;place-items:center;min-width:34px;height:26px;padding:0 10px;border-radius:999px;
+  font:600 12px var(--sans);color:var(--dim);transition:background .14s,color .14s;
+}
+.pill button:hover{color:var(--ink)}
+.pill button[aria-pressed=true]{color:var(--monoOnFill);background:var(--monoFill)}
+.pill svg{width:14px;height:14px}
+
+.toggle{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:2px 0;font-size:13.5px;color:var(--ink)}
+.toggle:hover{color:var(--title)}
+.sq{
+  flex:none;width:13px;height:16px;border:1.6px solid var(--muted);
+  border-radius:50%/60% 60% 40% 40%;
+  transition:background .15s,border-color .15s,transform .12s;
+}
+.sq.on{background:var(--monoFill);border-color:var(--monoFill)}
+.toggle:active .sq{transform:scale(.9)}
+
+.grpLabel{
+  font:600 11px var(--sans);color:var(--muted);text-transform:uppercase;letter-spacing:.05em;
+  margin:14px 2px 8px;display:flex;align-items:center;justify-content:space-between;
+}
+.grpLabel:first-child{margin-top:2px}
+.keysCard{
+  margin-top:6px;padding:11px 13px;border-radius:14px;background:var(--well);box-shadow:var(--edge);
+  display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center;font-size:12px;color:var(--muted);
+}
+
+/* Playlist & Tracks inside drawer */
+.plTools{display:flex;align-items:center;gap:5px;margin-bottom:10px}
+.plSearch{
+  width:100%;height:34px;padding:0 13px;margin-bottom:10px;border-radius:999px;
+  border:0;outline:0;background:var(--well);box-shadow:var(--edge);
+  color:var(--ink);font:13px var(--sans);user-select:text;-webkit-user-select:text;
+}
+.plSearch:focus{box-shadow:inset 0 0 0 1.5px var(--monoEdge)}
+.plSearch::placeholder{color:var(--dim)}
+.plItem{
+  display:grid;grid-template-columns:18px minmax(0,1fr) 24px;align-items:center;gap:8px;
+  padding:8px 10px;border-radius:12px;margin-bottom:3px;cursor:pointer;transition:background .1s;
+}
+.plItem:hover{background:var(--hover)}
+.plItem.active{background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge)}
+.plItem .plIdx{font:11.5px var(--mono);color:var(--dim);text-align:center}
+.plItem.active .plIdx{color:var(--title);font-weight:700}
+.plItem .plName{font:13px/1.3 var(--sans);color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.plItem.active .plName{color:var(--title);font-weight:600}
+.plItem .plDel{width:22px;height:22px;border-radius:999px;display:grid;place-items:center;color:var(--dim);opacity:0;font-size:15px}
+.plItem:hover .plDel{opacity:1}
+.plItem .plDel:hover{background:var(--pressed);color:var(--title)}
+
+.trkBtn{
+  width:100%;display:flex;align-items:center;gap:9px;padding:8px 12px;margin-bottom:5px;
+  border-radius:12px;background:var(--well);box-shadow:var(--edge);text-align:left;
+  font:13px/1.3 var(--sans);color:var(--ink);transition:background .1s;
+}
+.trkBtn:hover{background:var(--hover)}
+.trkBtn.on{background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge);color:var(--title)}
+.trkDot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:none}
+.trkBtn.on .trkDot{background:var(--monoFill)}
+.trkMeta{font:11px var(--mono);color:var(--dim);margin-left:auto;white-space:nowrap}
+.infoCard{
+  margin-top:6px;padding:11px 13px;border-radius:14px;background:var(--well);box-shadow:var(--edge);
+  display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:12px;
+}
+.infoCard span{color:var(--dim)}
+.infoCard b{color:var(--ink);font-weight:500;font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ===== Floating Semi-Transparent Bottom Control Bar (ON TOP OF VIDEO!) ===== */
+#controlsWrap{
+  position:fixed;left:14px;right:14px;bottom:12px;z-index:20;
+  transition:opacity .32s ease,transform .32s cubic-bezier(.22,1,.36,1);
+}
+body.uiHidden #controlsWrap{
+  opacity:0;transform:translateY(14px);pointer-events:none;
+}
+
+#controls{
+  background:var(--barBg);
+  border-radius:20px;
+  box-shadow:var(--shadow),var(--edge);
+  padding:8px 14px 10px;
+  display:flex;flex-direction:column;gap:7px;
+}
+
+/* Row 1: Thin Gray Monochrome Seek Bar + Floating Time Tooltip ON TOP of video! */
+.seekRow{display:flex;align-items:center;gap:10px}
+.timeLbl{font:500 11.5px/1 var(--mono);color:var(--muted);min-width:44px}
+.timeLbl.end{text-align:right}
+#seekWrap{
+  flex:1;position:relative;height:18px;display:flex;align-items:center;cursor:pointer;
+}
+#seekTrack{
+  width:100%;height:3px;border-radius:999px;background:var(--trackBg);
+  position:relative;overflow:visible;transition:height .14s ease;
+}
+#seekWrap:hover #seekTrack,#seekWrap.dragging #seekTrack{height:5px}
+#seekFill{
+  position:absolute;left:0;top:0;bottom:0;width:0;border-radius:999px;
+  background:var(--trackFill);pointer-events:none;transition:background .14s;
+}
+#seekWrap:hover #seekFill,#seekWrap.dragging #seekFill{background:var(--trackFillHi)}
+#seekThumb{
+  position:absolute;top:50%;left:0;width:11px;height:11px;border-radius:50%;
+  background:var(--monoFill);box-shadow:0 1px 5px rgba(0,0,0,.5);
+  transform:translate(-50%,-50%) scale(0);transition:transform .12s;pointer-events:none;
+}
+#seekWrap:hover #seekThumb,#seekWrap.dragging #seekThumb{transform:translate(-50%,-50%) scale(1)}
+#seekTip{
+  position:absolute;bottom:24px;transform:translateX(-50%);
+  padding:4px 10px;border-radius:999px;
+  background:rgba(16,16,16,.9);box-shadow:0 6px 18px rgba(0,0,0,.45),inset 0 0 0 1px rgba(255,255,255,.14);
+  font:500 11.5px/1 var(--mono);color:#F0F0F0;pointer-events:none;white-space:nowrap;
+  opacity:0;transition:opacity .1s;z-index:30;
+}
+#seekWrap:hover #seekTip,#seekWrap.dragging #seekTip{opacity:1}
+.chapTick{position:absolute;top:0;bottom:0;width:2px;background:rgba(0,0,0,.55);pointer-events:none}
+
+/* Row 2: 3-column centered grid on wide windows, smooth non-overlapping flex on narrow windows & compact audio */
+.ctrlRow{
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  align-items:center;gap:8px;min-height:38px;
+}
+.zoneLeft{display:flex;align-items:center;gap:6px;justify-self:start;min-width:0;flex-shrink:1}
+.zoneCenter{display:flex;align-items:center;gap:5px;justify-self:center;flex-shrink:0}
+.zoneRight{display:flex;align-items:center;gap:6px;justify-self:end;min-width:0;flex-shrink:1}
+
+.capsule{
+  display:inline-flex;align-items:center;gap:2px;flex-shrink:0;
+  padding:3px 4px;border-radius:999px;
+  background:var(--well);box-shadow:var(--edge);
+  transition:padding .22s ease,gap .22s ease,opacity .22s ease,max-width .26s cubic-bezier(.22,1,.36,1);
+}
+
+.cbtn{
+  width:32px;height:32px;border-radius:999px;display:grid;place-items:center;flex:none;
+  color:var(--ink);position:relative;overflow:hidden;
+  transition:background .12s,color .12s,transform .08s,box-shadow .12s,width .22s ease,height .22s ease,opacity .2s ease,margin .22s ease;
+}
+.cbtn:hover:not(:disabled){background:var(--hover);color:var(--title)}
+.cbtn:active:not(:disabled){transform:scale(.92)}
+.cbtn.on,.cbtn[aria-pressed=true]{color:var(--title);background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge)}
+.cbtn svg{width:17px;height:17px;transition:width .2s ease,height .2s ease}
+.cbtn .miniTag{
+  position:absolute;right:-3px;top:-4px;font:700 8.5px/1 var(--mono);
+  padding:2px 4px;border-radius:999px;background:var(--monoFill);color:var(--monoOnFill);
+  box-shadow:0 1px 4px rgba(0,0,0,.4);
+}
+.capsule .cbtn{width:28px;height:28px}
+.capsule .cbtn svg{width:15px;height:15px}
+
+/* Center Bare Play/Pause Button (NO filled round background — pure clean icon!) */
+#playBtn{
+  width:38px;height:38px;border-radius:999px;
+  background:transparent;color:var(--title);box-shadow:none;
+}
+#playBtn:hover:not(:disabled){background:var(--hover);color:var(--title)}
+#playBtn:active:not(:disabled){transform:scale(.9)}
+#playBtn svg{width:22px;height:22px}
+
+/* Smooth Collapsible Volume Pill (NO :focus-within so it reliably collapses after dragging!) */
+#volPill{padding:3px 4px;gap:0;overflow:hidden}
+#volDrawer{
+  display:inline-flex;align-items:center;gap:6px;
+  max-width:0;opacity:0;overflow:hidden;padding-right:0;margin-left:0;pointer-events:none;
+  transition:max-width .24s cubic-bezier(.22,1,.36,1),opacity .18s ease,padding-right .24s ease,margin-left .24s ease;
+}
+#volPill:hover #volDrawer,#volPill.dragging #volDrawer{
+  max-width:128px;opacity:1;padding-right:8px;margin-left:4px;pointer-events:auto;
+}
+#volSlider{
+  width:70px;height:3.5px;-webkit-appearance:none;appearance:none;border-radius:999px;
+  background:var(--trackBg);cursor:pointer;outline:none;transition:width .22s ease;
+}
+#volSlider::-webkit-slider-thumb{
+  -webkit-appearance:none;width:11px;height:11px;border-radius:50%;
+  background:var(--monoFill);transition:transform .1s;
+}
+#volSlider:hover::-webkit-slider-thumb{transform:scale(1.18)}
+#volVal{
+  font:500 11px var(--mono);color:var(--muted);min-width:30px;text-align:right;
+  overflow:hidden;transition:max-width .22s ease,min-width .22s ease,opacity .18s ease;
+}
+
+/* Speed Pill (Monochrome, smoothly collapses presets on narrow widths) */
+.spdStep{
+  width:24px;height:26px;border-radius:999px;display:grid;place-items:center;flex:none;
+  font:600 14px/1 var(--mono);color:var(--muted);transition:background .1s,color .1s,width .2s ease;
+}
+.spdStep:hover{background:var(--hover);color:var(--title)}
+#spdReadout{
+  min-width:44px;height:26px;padding:0 7px;border-radius:999px;flex:none;
+  font:600 12px/26px var(--mono);text-align:center;color:var(--title);
+  transition:background .12s,color .12s,min-width .2s ease,padding .2s ease,font-size .2s ease;
+}
+#spdReadout:hover{background:var(--hover)}
+#spdReadout.modified{background:var(--monoFill);color:var(--monoOnFill)}
+.spdPresets{
+  display:inline-flex;align-items:center;gap:2px;overflow:hidden;max-width:180px;opacity:1;
+  transition:max-width .26s cubic-bezier(.22,1,.36,1),opacity .2s ease;
+}
+.spdDiv{width:1px;height:13px;background:var(--line);margin:0 2px;flex:none}
+.spdPreset{
+  height:26px;padding:0 7px;border-radius:999px;white-space:nowrap;overflow:hidden;
+  max-width:48px;opacity:1;
+  font:500 11.5px/1 var(--mono);color:var(--muted);
+  transition:background .12s,color .12s,box-shadow .12s,max-width .22s ease,padding .22s ease,opacity .18s ease;
+}
+.spdPreset:hover{background:var(--hover);color:var(--title)}
+.spdPreset.on{color:var(--title);background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge)}
+
+/* Zoom Reset Pill (Monochrome) */
+#zoomPill{
+  height:28px;padding:0 9px;border-radius:999px;
+  font:600 11.5px/1 var(--mono);color:var(--title);
+  background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge);
+  transition:background .12s,color .12s;
+}
+#zoomPill:hover{background:var(--monoFill);color:var(--monoOnFill)}
+
+/* Context Menu (Monochrome Rounded Glass) */
+#ctxMenu{
+  position:fixed;z-index:55;min-width:224px;padding:5px;border-radius:14px;
+  background:var(--pop);box-shadow:var(--shadow),var(--edge);
+  animation:popMenu .12s cubic-bezier(.2,.8,.3,1);
+}
+#ctxMenu button{
+  width:100%;display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:7px 11px;border-radius:9px;font:13px var(--sans);color:var(--ink);text-align:left;
+  transition:background .1s,color .1s;
+}
+#ctxMenu button:hover{background:var(--hover);color:var(--title)}
+#ctxMenu button small{font:11px var(--mono);color:var(--dim)}
+#ctxMenu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+
+/* Toast (Monochrome Pill) */
+#toast{
+  position:fixed;left:50%;bottom:112px;z-index:50;transform:translateX(-50%);
+  display:flex;align-items:center;gap:9px;min-height:36px;padding:4px 14px;border-radius:999px;
+  background:var(--pop);box-shadow:var(--shadow),var(--edge);
+  font:500 13px var(--sans);color:var(--title);
+  animation:popin .18s cubic-bezier(.2,.7,.3,1);
+}
+#toastDot{width:7px;height:7px;border-radius:50%;background:var(--monoFill);flex:none}
+#toastAct{
+  padding:4px 11px;border-radius:999px;background:var(--monoFill);color:var(--monoOnFill);
+  font:600 12px var(--sans);
+}
+#toastAct:hover{opacity:.88}
+
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes popin{from{opacity:0;transform:translate(-50%,8px) scale(.95)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+@keyframes popMenu{from{opacity:0;transform:scale(.96) translateY(-2px)}to{opacity:1;transform:none}}
+@keyframes eggJump{0%{transform:none}16%{transform:scale(1.14,.84)}38%{transform:translateY(-14px) scale(.9,1.12)}58%{transform:translateY(-3px) scale(1.03,.97)}74%{transform:scale(1.1,.9)}100%{transform:none}}
+@keyframes eggWobble{0%,100%{transform:none}25%{transform:rotate(-8deg)}55%{transform:rotate(7deg)}80%{transform:rotate(-3deg)}}
+@keyframes eggFloat{0%,100%{transform:translateY(0) rotate(0deg)}50%{transform:translateY(-5px) rotate(2.5deg)}}
+@keyframes pulseRing{0%,100%{transform:scale(1);opacity:.55}50%{transform:scale(1.08);opacity:.15}}
+
+/* ===== Compact Audio Mode Bar (100% Symmetric Dead-Center Transport!) ===== */
+body.audioMode .ctrlRow{
+  display:grid!important;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)!important;
+  align-items:center;gap:6px;
+}
+body.audioMode #xformCluster,
+body.audioMode #zoomPill,
+body.audioMode #shotBtn,
+body.audioMode #shotsDirBtn,
+body.audioMode #fsBtn{display:none!important}
+#audioLoopBtn{display:none}
+body.audioMode #audioLoopBtn{display:grid}
+body.audioMode .spdPresets{max-width:0;opacity:0;pointer-events:none}
+body.audioMode #volSlider{width:44px}
+body.audioMode #volVal{max-width:0;min-width:0;opacity:0}
+body.audioMode #volPill:hover #volDrawer,body.audioMode #volPill.dragging #volDrawer{max-width:60px;padding-right:5px;margin-left:3px}
+body.audioMode.singleItem #prevBtn,
+body.audioMode.singleItem #nextBtn{display:none!important}
+
+/* ===== Update Badge, Spinner & Bouncing-Egg Update Overlay (Monochrome Yaytsatube Style) ===== */
+#btnSettings.hasUpdate::after{
+  content:'';position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;
+  background:var(--monoFill);box-shadow:0 0 0 2px var(--bg);animation:popin .3s ease;
+}
+.updBtn{
+  display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:999px;
+  font:500 12px/1 var(--sans);white-space:nowrap;
+  color:var(--ink);background:var(--well);box-shadow:var(--edge);
+  transition:background .12s,color .12s,transform .08s;
+}
+.updBtn:hover:not(:disabled){background:var(--hover);color:var(--title)}
+.updBtn:active:not(:disabled){transform:scale(.96)}
+.updBtn.new{background:var(--monoFill);color:var(--monoOnFill);box-shadow:none;font-weight:600}
+.updBtn.new:hover:not(:disabled){opacity:.9}
+.updBtn.busy::before{
+  content:'';width:10px;height:10px;border-radius:50%;flex:none;
+  border:1.5px solid currentColor;border-right-color:transparent;animation:spin .7s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.verSub{font:11.5px/1.35 var(--mono);color:var(--muted)}
+.updErr{
+  margin-top:6px;padding:8px 10px;border-radius:10px;
+  background:var(--well);box-shadow:var(--edge);font:11.5px/1.4 var(--sans);color:var(--muted);
+}
+.updErr code{display:block;margin-top:4px;font:10.5px/1.35 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+
+#updOver{
+  position:fixed;inset:0;z-index:80;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  background:var(--bg);animation:rise .25s ease-out;
+}
+#updOver svg{width:84px;height:84px;margin-bottom:8px;transform-origin:50% 85%;animation:eggJump 1.15s infinite}
+#updOver b{font:600 20px var(--sans);color:var(--title)}
+#updOver span{font:13.5px var(--sans);color:var(--muted)}
+#updOverBar{
+  display:block;width:190px;height:3px;margin-top:12px;border-radius:999px;
+  background:var(--trackBg);overflow:hidden;position:relative;
+}
+#updOverBar::after{
+  content:'';display:block;width:40%;height:100%;border-radius:999px;
+  background:var(--monoFill);animation:updSlide 1.1s ease-in-out infinite;
+}
+#updOverBar.known::after{width:var(--p,0%);animation:none;transform:none;transition:width .25s ease}
+@keyframes updSlide{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
+
+/* ===== Progressive Smooth Responsive Shrinking (Zero Overlap At Any Window Width!) ===== */
+@media (max-width:1100px){
+  .ctrlRow{display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .spdPreset[data-spd="1"]{max-width:0;padding:0;opacity:0;pointer-events:none}
+}
+@media (max-width:990px){
+  .spdPresets{max-width:0;opacity:0;pointer-events:none}
+  #volSlider{width:60px}
+  #volPill:hover #volDrawer,#volPill.dragging #volDrawer{max-width:110px}
+}
+@media (max-width:840px){
+  #controlsWrap{left:10px;right:10px;bottom:10px}
+  #controls{padding:7px 11px 8px;border-radius:17px;gap:5px}
+  .cbtn{width:28px;height:28px}
+  .cbtn svg{width:15px;height:15px}
+  .capsule .cbtn{width:26px;height:26px}
+  .capsule .cbtn svg{width:14px;height:14px}
+  #playBtn{width:34px;height:34px}
+  #playBtn svg{width:20px;height:20px}
+  .spdStep{width:21px;height:24px;font-size:13px}
+  #spdReadout{min-width:38px;height:24px;line-height:24px;padding:0 5px;font-size:11px}
+  #volSlider{width:52px}
+  #volVal{max-width:0;min-width:0;opacity:0}
+  #volPill:hover #volDrawer,#volPill.dragging #volDrawer{max-width:70px;padding-right:6px}
+  .zoneLeft,.zoneRight{gap:5px}
+  .zoneCenter{gap:3px}
+}
+@media (max-width:720px){
+  body.singleItem #prevBtn,
+  body.singleItem #nextBtn{width:0;opacity:0;pointer-events:none}
+  #xformCluster{max-width:0;padding:0;opacity:0;box-shadow:none;overflow:hidden;pointer-events:none}
+  #sideDrawer{bottom:92px}
+}
+@media (max-width:570px){
+  #prevBtn,#nextBtn{width:0;opacity:0;pointer-events:none}
+  #shotBtn,#shotsDirBtn{width:0;opacity:0;pointer-events:none}
+  .timeLbl{min-width:38px;font-size:10.5px}
+}
+</style>
+</head>
+<body>
+
+<!-- Shared flat monochrome fried-egg logos: optically centered Video (Play) + Audio (Note) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="yaytseLogo">
+      <path class="eggWhite" d="M 55.5 12 C 77.5 9, 96.5 21, 106.5 37 C 116.5 52, 121.5 70, 113.5 87 C 105.5 103, 86.5 110, 69.5 115 C 51.5 120, 31.5 116, 19.5 101 C 8.5 87, 9.5 64, 17.5 46 C 25.5 28, 36.5 15, 55.5 12 Z"
+            fill="#F2F2F0"/>
+      <path d="M 85.4 57.76 A 7.2 7.2 0 0 1 85.4 70.24 L 59.75 85.04 A 7.2 7.2 0 0 1 48.95 78.81 L 48.95 49.19 A 7.2 7.2 0 0 1 59.75 42.96 Z"
+            fill="#181818"/>
+    </g>
+    <g id="yaytseAudioLogo">
+      <path class="eggWhite" d="M 55.5 12 C 77.5 9, 96.5 21, 106.5 37 C 116.5 52, 121.5 70, 113.5 87 C 105.5 103, 86.5 110, 69.5 115 C 51.5 120, 31.5 116, 19.5 101 C 8.5 87, 9.5 64, 17.5 46 C 25.5 28, 36.5 15, 55.5 12 Z"
+            fill="#F2F2F0"/>
+      <g fill="#181818">
+        <path d="M 50.2 80.2 L 50.2 49.2 C 50.2 46.9, 51.8 45.0, 54.0 44.5 L 78.7 40.4 C 81.4 39.9, 83.8 42.0, 83.8 44.7 L 83.8 75.2 L 77.2 75.2 L 77.2 50.8 L 56.8 54.2 L 56.8 80.2 Z"/>
+        <ellipse cx="47.6" cy="81.7" rx="9.4" ry="7.3" transform="rotate(-16 47.6 81.7)"/>
+        <ellipse cx="74.6" cy="76.5" rx="9.4" ry="7.3" transform="rotate(-16 74.6 76.5)"/>
+      </g>
+    </g>
+  </defs>
+</svg>
+
+<!-- Transparent hit-layer directly over full-window libmpv video (click, dblclick, wheel-zoom, LMB-drag-pan, right-click!) -->
+<div id="videoHitLayer"></div>
+<div id="bottomScrim"></div>
+
+<div id="dropOverlay">
+  <b data-i18n="dropTitle">Бросай сюда</b>
+  <span data-i18n="dropSub">Видео, аудио, папки или субтитры</span>
+</div>
+
+<!-- Home / Welcome Screen -->
+<div id="homeView">
+  <div class="hero">
+    <div id="heroEgg" onclick="eggBounce()" title="Тык!">
+      <svg viewBox="0 0 128 128"><use href="#yaytseLogo"/></svg>
+    </div>
+    <h1>ЯйцеПлеер</h1>
+    <p data-i18n="heroSub">Воспроизводит любые видео и аудио форматы — с плавным ускорением, зумом и поворотом</p>
+    <div class="heroBtns">
+      <button class="act primary" onclick="send('openFile')">
+        <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 3.2L13 8L4 12.8Z"/></svg>
+        <span data-i18n="openFile">Открыть файл</span>
+      </button>
+      <button class="act" onclick="send('openFolder')">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.6h4.6A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5Z"/></svg>
+        <span data-i18n="openFolder">Открыть папку</span>
+      </button>
+    </div>
+    <div class="dropHint">
+      <span data-i18n="dropHint">Перетащи любой файл сюда:</span>
+      <strong>MKV, MP4, AVI, MOV, WebM, FLV, WMV, TS, MP3, FLAC, WAV, OGG, OPUS, AAC, M4A, AC3, DTS…</strong>
+    </div>
+  </div>
+
+  <div class="hotkeyStrip">
+    <span><kbd>Z</kbd><kbd>C</kbd> <i style="font-style:normal" data-i18n="hkSpeed">±0,1× скорость</i></span>
+    <span><kbd>←</kbd><kbd>→</kbd> <i style="font-style:normal" data-i18n="hkSeek15">±15 с</i></span>
+    <span><kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> <i style="font-style:normal" data-i18n="hkFrame">по кадру</i></span>
+    <span><kbd>Колесо</kbd> <i style="font-style:normal" data-i18n="hkZoom">зум + ЛКМ панорама</i></span>
+    <span><kbd>R</kbd> <i style="font-style:normal" data-i18n="hkRotate">поворот</i></span>
+    <span><kbd>H</kbd><kbd>V</kbd> <i style="font-style:normal" data-i18n="hkFlip">отразить</i></span>
+    <span><kbd>F</kbd> <i style="font-style:normal" data-i18n="hkFs">полный экран</i></span>
+  </div>
+
+  <div id="recentBox" hidden>
+    <div class="secHead">
+      <span data-i18n="recent">Недавние</span>
+      <button class="link" onclick="send('clearRecent')" data-i18n="clear">Очистить</button>
+    </div>
+    <div id="recentList"></div>
+  </div>
+</div>
+
+<!-- Audio-Only Stage (Compact Mini-Player with Note Egg Logo + Real FFT) -->
+<div id="audioView" hidden>
+  <div class="audioDisc" id="audioDisc" onclick="send('togglePause')" title="Пауза / Воспроизведение (Space)">
+    <i class="audioDiscRing" id="audioDiscRing"></i>
+    <svg id="audioEggSvg" viewBox="0 0 128 128"><use href="#yaytseAudioLogo"/></svg>
+  </div>
+  <div id="audioTitle">—</div>
+  <div id="audioSub">—</div>
+  <canvas id="vizCanvas" width="440" height="68"></canvas>
+  <div id="audioSpeedPill" hidden>1,0×</div>
+</div>
+
+<!-- Smoothly Sliding Translucent Right Drawer (Settings / Tracks / Playlist) -->
+<aside id="sideDrawer">
+  <div class="drawerHead">
+    <div class="drawerTabs">
+      <button class="dtab" data-tab="settings" onclick="openDrawer('settings')" data-i18n="settings">Настройки</button>
+      <button class="dtab" data-tab="tracks" onclick="openDrawer('tracks')" data-i18n="tracks">Дорожки</button>
+      <button class="dtab" data-tab="playlist" onclick="openDrawer('playlist')" data-i18n="playlist">Плейлист</button>
+    </div>
+    <button class="drawerClose" onclick="closeDrawer()" aria-label="Закрыть">×</button>
+  </div>
+
+  <!-- Settings Panel -->
+  <div class="drawerBody" id="tab-settings">
+    <div class="srow">
+      <span data-i18n="theme">Тема</span>
+      <div class="pill" id="themeSeg">
+        <button data-v="dark" onclick="setTheme('dark', event)" title="Тёмная тема">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M13.2 9.9A5.6 5.6 0 0 1 6.1 2.8a5.6 5.6 0 1 0 7.1 7.1Z"/></svg>
+        </button>
+        <button data-v="light" onclick="setTheme('light', event)" title="Светлая тема">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="2.6"/><path d="M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M3.5 12.5l1.1-1.1M11.4 4.6l1.1-1.1"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="srow">
+      <span data-i18n="language">Язык</span>
+      <div class="pill" id="langSeg">
+        <button data-v="ru" onclick="setSetting('lang','ru')">RU</button>
+        <button data-v="en" onclick="setSetting('lang','en')">EN</button>
+      </div>
+    </div>
+    <div class="srow">
+      <span data-i18n="speedStep">Шаг скорости (Z / C)</span>
+      <div class="pill" id="stepSeg">
+        <button data-v="0.05" onclick="setSetting('speedStep',0.05)">0,05</button>
+        <button data-v="0.1" onclick="setSetting('speedStep',0.1)">0,1</button>
+        <button data-v="0.25" onclick="setSetting('speedStep',0.25)">0,25</button>
+      </div>
+    </div>
+    <div class="srowStack">
+      <div class="srowTop">
+        <span data-i18n="shotDir">Папка снимков</span>
+        <div style="display:flex;gap:4px">
+          <button class="chip" style="height:26px;padding:0 10px;font-size:12px" onclick="send('openScreenshotDir')" data-i18n="open">Открыть</button>
+          <button class="chip" style="height:26px;padding:0 10px;font-size:12px" onclick="send('pickScreenshotDir')" data-i18n="change">Изменить</button>
+        </div>
+      </div>
+      <div class="pathVal" id="shotDirVal" title="">—</div>
+    </div>
+    <div class="srow">
+      <button class="toggle" onclick="toggleBool('pitchCorrection')">
+        <i class="sq" id="sqPitch"></i>
+        <span data-i18n="pitchCorrection">Сохранять тон голоса при ускорении</span>
+      </button>
+    </div>
+    <div class="srow">
+      <button class="toggle" onclick="toggleBool('hwdec')">
+        <i class="sq" id="sqHwdec"></i>
+        <span data-i18n="hwdec">Аппаратное ускорение (GPU)</span>
+      </button>
+    </div>
+    <div class="srow">
+      <button class="toggle" onclick="toggleBool('rememberPosition')">
+        <i class="sq" id="sqRemember"></i>
+        <span data-i18n="rememberPos">Запоминать место просмотра</span>
+      </button>
+    </div>
+    <div class="srow">
+      <button class="toggle" onclick="toggleBool('alwaysOnTop')">
+        <i class="sq" id="sqTop"></i>
+        <span data-i18n="alwaysTop">Поверх всех окон (T)</span>
+      </button>
+    </div>
+    <div class="srow">
+      <button class="toggle" onclick="toggleBool('autoUpdate')">
+        <i class="sq" id="sqAutoUpd"></i>
+        <span data-i18n="autoUpdate">Проверять и ставить обновления</span>
+      </button>
+    </div>
+    <div class="srow">
+      <span data-i18n="defaultApp">Плеер по умолчанию</span>
+      <button class="chip" style="height:28px" onclick="send('openDefaultApps')" data-i18n="openWinSet">Настроить…</button>
+    </div>
+    <div class="srowStack">
+      <div class="srowTop">
+        <span data-i18n="version">Версия</span>
+        <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
+      </div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.4.0 · by owori</div>
+      <div class="updErr" id="updErr" hidden>
+        <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
+        <code id="updErrText"></code>
+      </div>
+    </div>
+
+    <div class="grpLabel" style="margin-top:14px"><span data-i18n="shortcuts">Горячие клавиши</span></div>
+    <div class="keysCard">
+      <kbd>Space</kbd><span data-i18n="kPlay">Пауза / Воспроизведение</span>
+      <kbd>Z / C</kbd><span data-i18n="kSpeedZC">Скорость −0,1× / +0,1× (X: 1,0×)</span>
+      <kbd>← / →</kbd><span data-i18n="kSeek15">Перемотка на ±15 сек</span>
+      <kbd>Shift+←/→</kbd><span data-i18n="kFrame">Пауза и шаг на 1 кадр</span>
+      <kbd>Колесо</kbd><span data-i18n="kZoom">Зум видео (ЛКМ — перетаскивать)</span>
+      <kbd>R</kbd><span data-i18n="kRotR">Повернуть +90° (Shift+R: −90°)</span>
+      <kbd>H / V</kbd><span data-i18n="kFlipHV">Отразить по гор. / верт.</span>
+      <kbd>↑ / ↓</kbd><span data-i18n="kVol">Громкость ±5%</span>
+      <kbd>S</kbd><span data-i18n="kShot">Снимок кадра (PNG)</span>
+      <kbd>F</kbd><span data-i18n="kFs">Полный экран (2,5 с АФК — скрыть)</span>
+    </div>
+  </div>
+
+  <!-- Tracks Panel -->
+  <div class="drawerBody" id="tab-tracks" hidden>
+    <div class="grpLabel"><span data-i18n="audioTracks">Аудиодорожки</span></div>
+    <div id="audioTrackList"></div>
+
+    <div class="grpLabel">
+      <span data-i18n="subTracks">Субтитры</span>
+      <button class="link" onclick="send('openSubtitle')" data-i18n="loadSub">+ Файл…</button>
+    </div>
+    <div id="subTrackList"></div>
+
+    <div class="grpLabel"><span data-i18n="mediaInfo">О файле</span></div>
+    <div class="infoCard" id="mediaInfoCard"></div>
+  </div>
+
+  <!-- Playlist Panel -->
+  <div class="drawerBody" id="tab-playlist" hidden>
+    <div class="plTools">
+      <button class="chip" onclick="send('openFile',{append:true})">+ <span data-i18n="addFiles">Файлы</span></button>
+      <button class="chip" onclick="send('openFolder')">+ <span data-i18n="folder">Папка</span></button>
+      <button class="chip" id="loopBtn" onclick="cycleLoop()" title="Режим повтора">↻ <span id="loopTxt">Выкл</span></button>
+      <button class="link" style="margin-left:auto" onclick="send('clearPlaylist')" data-i18n="clear">Очистить</button>
+    </div>
+    <input class="plSearch" id="plSearch" type="text" placeholder="Поиск в плейлисте…" autocomplete="off" spellcheck="false">
+    <div id="plItems"></div>
+  </div>
+</aside>
+
+<!-- ===== Floating Semi-Transparent Bottom Control Bar ===== -->
+<div id="controlsWrap">
+  <footer id="controls">
+    <!-- Row 1: Thin Gray Seekbar + Hover Timestamp ON TOP OF VIDEO -->
+    <div class="seekRow">
+      <span class="timeLbl" id="curTime">00:00</span>
+      <div id="seekWrap">
+        <div id="seekTrack">
+          <div id="seekFill"></div>
+          <div id="seekThumb"></div>
+          <div id="chapterMarks"></div>
+        </div>
+        <div id="seekTip">00:00</div>
+      </div>
+      <span class="timeLbl end" id="durTime">00:00</span>
+    </div>
+
+    <!-- Row 2: LEFT (Collapsible Volume + Speed) | CENTER (Bare Play + Clean Rewind/Fwd) | RIGHT (Rotate/Flip + Shot + Shots Folder + Gear Settings + Fullscreen) -->
+    <div class="ctrlRow">
+      <!-- LEFT -->
+      <div class="zoneLeft">
+        <div class="capsule" id="volPill" title="Громкость (наведи, чтобы настроить)">
+          <button class="cbtn" id="muteBtn" onclick="send('toggleMute')" title="Звук (M)">
+            <svg id="volIcon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3l4-3.3v10.6L6 11H3Z" fill="currentColor" stroke="none"/><path d="M12.5 6.4a3.6 3.6 0 0 1 0 5.2M14.5 4.5a6.4 6.4 0 0 1 0 9"/></svg>
+          </button>
+          <div id="volDrawer">
+            <input id="volSlider" type="range" min="0" max="150" step="1" value="100" aria-label="Громкость">
+            <span id="volVal">100%</span>
+          </div>
+        </div>
+
+        <div class="capsule" id="spdPill" title="Скорость: Z (−0,1×), C (+0,1×), X (1,0×)">
+          <button class="spdStep" onclick="send('adjustSpeed',{delta: -S.speedStep})" title="Замедлить −0,1× (Z)">−</button>
+          <button id="spdReadout" onclick="send('setSpeed',{speed:1.0})" title="Сбросить на 1,0× (X)">1,0×</button>
+          <button class="spdStep" onclick="send('adjustSpeed',{delta: S.speedStep})" title="Ускорить +0,1× (C)">+</button>
+          <div class="spdPresets">
+            <span class="spdDiv"></span>
+            <button class="spdPreset" data-spd="0.5" onclick="send('setSpeed',{speed:0.5})">0,5×</button>
+            <button class="spdPreset" data-spd="1" onclick="send('setSpeed',{speed:1.0})">1×</button>
+            <button class="spdPreset" data-spd="1.5" onclick="send('setSpeed',{speed:1.5})">1,5×</button>
+            <button class="spdPreset" data-spd="2" onclick="send('setSpeed',{speed:2.0})">2×</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- CENTER: Pure Minimal Monochrome Transport Controls -->
+      <div class="zoneCenter">
+        <button class="cbtn" id="prevBtn" onclick="send('playPrev')" title="Предыдущий файл (PgUp)">
+          <svg viewBox="0 0 18 18" fill="currentColor"><rect x="3" y="4.2" width="1.9" height="9.6" rx=".9"/><path d="M14.5 4.5L6.8 9l7.7 4.5Z"/></svg>
+        </button>
+        <button class="cbtn" onclick="send('seekRel',{delta:-15})" title="Назад (←)">
+          <svg viewBox="0 0 18 18" fill="currentColor"><path d="M9.4 4.8L3.4 9l6 4.2Z"/><path d="M15.2 4.8L9.2 9l6 4.2Z"/></svg>
+        </button>
+        <button class="cbtn" id="playBtn" onclick="send('togglePause')" title="Пауза / Воспроизведение (Space)">
+          <svg id="playIcon" viewBox="0 0 20 20" fill="currentColor"><path d="M5.6 3.4L16.4 10L5.6 16.6Z"/></svg>
+        </button>
+        <button class="cbtn" onclick="send('seekRel',{delta:15})" title="Вперёд (→)">
+          <svg viewBox="0 0 18 18" fill="currentColor"><path d="M2.8 4.8L8.8 9l-6 4.2Z"/><path d="M8.6 4.8L14.6 9l-6 4.2Z"/></svg>
+        </button>
+        <button class="cbtn" id="nextBtn" onclick="send('playNext')" title="Следующий файл (PgDn)">
+          <svg viewBox="0 0 18 18" fill="currentColor"><rect x="13.1" y="4.2" width="1.9" height="9.6" rx=".9"/><path d="M3.5 4.5L11.2 9l-7.7 4.5Z"/></svg>
+        </button>
+      </div>
+
+      <!-- RIGHT: Zoom badge + Rotate/Flip + Screenshot + Screenshots Folder + Gear Settings + Fullscreen -->
+      <div class="zoneRight">
+        <button id="zoomPill" onclick="send('resetZoom')" title="Сбросить зум 100% (средняя кнопка или 0)" hidden>100%</button>
+
+        <div class="capsule" id="xformCluster">
+          <button class="cbtn" id="rotLBtn" onclick="send('rotateBy',{deg:-90})" title="Повернуть −90° влево (Shift+R)">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5A5.5 5.5 0 1 1 4 11"/><path d="M3 4v3.2h3.2"/></svg>
+          </button>
+          <button class="cbtn" id="rotRBtn" onclick="send('rotateBy',{deg:90})" title="Повернуть +90° вправо (R)">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A5.5 5.5 0 1 0 14 11"/><path d="M15 4v3.2h-3.2"/></svg>
+            <span class="miniTag" id="rotTag" hidden>90°</span>
+          </button>
+          <button class="cbtn" id="flipHBtn" onclick="send('flipH')" title="Отразить по горизонтали (H)">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v13" stroke-dasharray="2 2"/><path d="M6.5 5.5L3 9l3.5 3.5Z" fill="currentColor"/><path d="M11.5 5.5L15 9l-3.5 3.5Z"/></svg>
+          </button>
+          <button class="cbtn" id="flipVBtn" onclick="send('flipV')" title="Отразить по вертикали (V)">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9h13" stroke-dasharray="2 2"/><path d="M5.5 6.5L9 3l3.5 3.5Z" fill="currentColor"/><path d="M5.5 11.5L9 15l3.5-3.5Z"/></svg>
+          </button>
+          <button class="cbtn" id="resetXformBtn" onclick="send('resetTransform')" title="Сбросить поворот, отражение и зум" hidden>
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l8 8M13 5l-8 8"/></svg>
+          </button>
+        </div>
+
+        <div class="capsule" id="utilCluster">
+          <button class="cbtn" id="audioLoopBtn" onclick="cycleLoop()" title="Повтор (выкл / 1 трек / список)">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4.5l2 2-2 2"/><path d="M3 9.5v-1a2.5 2.5 0 0 1 2.5-2.5H15"/><path d="M5 13.5l-2-2 2-2"/><path d="M15 8.5v1a2.5 2.5 0 0 1-2.5 2.5H3"/></svg>
+            <span class="miniTag" id="audioLoopTag" hidden>1</span>
+          </button>
+          <button class="cbtn" id="shotBtn" onclick="send('screenshot')" title="Снимок кадра (S)">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2A1.7 1.7 0 0 1 4.2 4.5h1.5L6.8 3h4.4l1.1 1.5h1.5a1.7 1.7 0 0 1 1.7 1.7v6.6a1.7 1.7 0 0 1-1.7 1.7H4.2a1.7 1.7 0 0 1-1.7-1.7Z"/><circle cx="9" cy="9.5" r="2.5"/></svg>
+          </button>
+          <button class="cbtn" id="shotsDirBtn" onclick="send('openScreenshotDir')" title="Открыть папку со снимками">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 5.2A1.6 1.6 0 0 1 4.1 3.6h3.2l1.5 1.7h5.1a1.6 1.6 0 0 1 1.6 1.6v5.8a1.6 1.6 0 0 1-1.6 1.6H4.1a1.6 1.6 0 0 1-1.6-1.6Z"/></svg>
+          </button>
+          <!-- Real Mechanical Gear Icon (Шестерёнка!) -->
+          <button class="cbtn" id="btnSettings" onclick="toggleDrawer('settings')" aria-pressed="false" title="Настройки">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3.2"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+            </svg>
+          </button>
+          <button class="cbtn" id="fsBtn" onclick="send('toggleFullscreen')" title="Полный экран (F)">
+            <svg id="fsIcon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5V3h3.5M15 6.5V3h-3.5M3 11.5V15h3.5M15 11.5V15h-3.5"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<!-- Monochrome Glass Right-Click Context Menu -->
+<div id="ctxMenu" hidden>
+  <button onclick="ctxAct('togglePause')"><span>Пауза / Воспроизведение</span><small>Space</small></button>
+  <hr>
+  <button onclick="ctxAct('openFile')"><span>Открыть файл…</span><small>Ctrl+O</small></button>
+  <button onclick="ctxAct('openFolder')"><span>Открыть папку…</span><small></small></button>
+  <hr>
+  <button onclick="ctxAct('rotateBy',{deg:90})"><span>Повернуть +90°</span><small>R</small></button>
+  <button onclick="ctxAct('flipH')"><span>Отразить по горизонтали</span><small>H</small></button>
+  <button onclick="ctxAct('flipV')"><span>Отразить по вертикали</span><small>V</small></button>
+  <button onclick="ctxAct('resetTransform')"><span>Сбросить поворот и зум</span><small>0</small></button>
+  <hr>
+  <button onclick="ctxAct('screenshot')"><span>Снимок кадра</span><small>S</small></button>
+  <button onclick="ctxAct('openScreenshotDir')"><span>Открыть папку снимков</span><small></small></button>
+  <hr>
+  <button onclick="ctxAct('toggleFullscreen')"><span>Полный экран</span><small>F</small></button>
+</div>
+
+<div id="updOver" hidden>
+  <svg viewBox="0 0 128 128"><use href="#yaytseLogo"/></svg>
+  <b id="updOverText">Обновляю…</b>
+  <span id="updOverSub">Программа перезапустится сама</span>
+  <i id="updOverBar"></i>
+</div>
+
+<div id="toast" hidden>
+  <i id="toastDot"></i>
+  <span id="toastText"></span>
+  <button id="toastAct" hidden></button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const post = obj => window.chrome?.webview?.postMessage(JSON.stringify(obj));
+const send = (cmd, extra = {}) => post({ cmd, ...extra });
+
+let S = {
+  theme: 'dark', lang: 'ru', volume: 100, pitchCorrection: true,
+  hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
+  autoUpdate: true, loopMode: 'off', screenshotDir: '', recent: []
+};
+let appVersion = '1.4.0';
+let U = { state: 'idle', ver: '', currentVer: '1.4.0', progress: -1, error: '', autoReady: false };
+let updHoldUntil = 0;
+let updReadyToasted = '';
+let P = {
+  paused: true, idle: true, timePos: 0, duration: 0, speed: 1.0, volume: 100,
+  muted: false, rotate: 0, flipH: false, flipV: false, zoom: 0, zoomPct: 100,
+  panX: 0, panY: 0, hasVideo: false, hasAudio: false, path: '', title: '',
+  fileFormat: '', videoCodec: '', audioCodec: '', videoWidth: 0, videoHeight: 0,
+  fps: 0, sampleRate: 0, channels: 0, trackListJson: '[]', chapterListJson: '[]'
+};
+let playlist = [];
+let playlistIndex = -1;
+let activeDrawer = null;
+let isFullscreen = false;
+let isSeeking = false;
+let seekPreviewSec = 0;
+let toastTimer = null;
+let lastTracksRaw = '';
+let lastChaptersRaw = '';
+let hoveringControls = false;
+let afkTimer = null;
+
+const I18N = {
+  ru: {
+    open: 'Открыть', change: 'Изменить', playlist: 'Плейлист', tracks: 'Дорожки', settings: 'Настройки',
+    dropTitle: 'Бросай сюда', dropSub: 'Видео, аудио, папки или субтитры',
+    heroSub: 'Воспроизводит любые видео и аудио форматы — с плавным ускорением, зумом и поворотом',
+    openFile: 'Открыть файл', openFolder: 'Открыть папку',
+    dropHint: 'Перетащи любой файл сюда:', recent: 'Недавние', clear: 'Очистить',
+    hkSpeed: '±0,1× скорость', hkSeek15: '±15 с', hkFrame: 'по кадру', hkZoom: 'зум + ЛКМ панорама',
+    hkRotate: 'поворот', hkFlip: 'отразить', hkFs: 'полный экран',
+    addFiles: 'Файлы', folder: 'Папка', audioTracks: 'Аудиодорожки', subTracks: 'Субтитры',
+    loadSub: '+ Файл…', mediaInfo: 'О файле', theme: 'Тема', language: 'Язык',
+    speedStep: 'Шаг скорости (Z / C)', shotDir: 'Папка снимков',
+    pitchCorrection: 'Сохранять тон голоса при ускорении',
+    hwdec: 'Аппаратное ускорение (GPU)', rememberPos: 'Запоминать место просмотра',
+    alwaysTop: 'Поверх всех окон (T)', autoUpdate: 'Проверять и ставить обновления',
+    defaultApp: 'Плеер по умолчанию', openWinSet: 'Настроить…',
+    version: 'Версия', checkUpd: 'Проверить обновления',
+    updChecking: 'Проверяю…', updLoading: 'Обновляю…', updTo: 'Обновить до ',
+    updLatest: '✓ последняя версия', updErrHint: 'Не удалось проверить или скачать обновление. Проверь интернет.',
+    updRestart: 'Программа перезапустится сама', updDoneToast: 'Обновлено до ',
+    updReadyToast: 'Доступно обновление ', updInstallNow: 'Обновить',
+    shortcuts: 'Горячие клавиши',
+    kPlay: 'Пауза / Воспроизведение', kSpeedZC: 'Скорость −0,1× / +0,1× (X: 1,0×)',
+    kSeek15: 'Перемотка на ±15 сек', kFrame: 'Пауза и шаг на 1 кадр',
+    kZoom: 'Зум видео (ЛКМ — перетаскивать)', kRotR: 'Повернуть +90° (Shift+R: −90°)',
+    kFlipHV: 'Отразить по гор. / верт.', kVol: 'Громкость ±5%',
+    kShot: 'Снимок кадра (PNG)', kFs: 'Полный экран (2,5 с АФК — скрыть)',
+    loopOff: 'Выкл', loopOne: '1 файл', loopAll: 'Список',
+    plEmpty: 'Плейлист пуст. Добавь файлы или перетащи папку.',
+    noTracks: 'Нет дорожек', subsOff: 'Выключены',
+    searchPh: 'Поиск в плейлисте…',
+    fFormat: 'Формат', fVideo: 'Видео', fAudio: 'Аудио', fRes: 'Размер', fFps: 'Кадров/с', fSr: 'Частота'
+  },
+  en: {
+    open: 'Open', change: 'Change', playlist: 'Playlist', tracks: 'Tracks', settings: 'Settings',
+    dropTitle: 'Drop files here', dropSub: 'Video, audio, folders, or subtitles',
+    heroSub: 'Plays every video and audio format — with smooth speed, zoom, and rotation',
+    openFile: 'Open file', openFolder: 'Open folder',
+    dropHint: 'Drag any media file here:', recent: 'Recent', clear: 'Clear',
+    hkSpeed: '±0.1× speed', hkSeek15: '±15s', hkFrame: 'frame step', hkZoom: 'zoom + LMB pan',
+    hkRotate: 'rotate', hkFlip: 'flip', hkFs: 'fullscreen',
+    addFiles: 'Files', folder: 'Folder', audioTracks: 'Audio tracks', subTracks: 'Subtitles',
+    loadSub: '+ File…', mediaInfo: 'Media info', theme: 'Theme', language: 'Language',
+    speedStep: 'Speed step (Z / C)', shotDir: 'Screenshots folder',
+    pitchCorrection: 'Keep voice pitch when speeding up',
+    hwdec: 'Hardware acceleration (GPU)', rememberPos: 'Remember playback position',
+    alwaysTop: 'Always on top (T)', autoUpdate: 'Auto-check and install updates',
+    defaultApp: 'Default player', openWinSet: 'Open settings…',
+    version: 'Version', checkUpd: 'Check for updates',
+    updChecking: 'Checking…', updLoading: 'Updating…', updTo: 'Update to ',
+    updLatest: '✓ up to date', updErrHint: 'Failed to check or download the update. Check your connection.',
+    updRestart: 'The app will restart automatically', updDoneToast: 'Updated to ',
+    updReadyToast: 'Update available: ', updInstallNow: 'Update',
+    shortcuts: 'Shortcuts',
+    kPlay: 'Play / Pause', kSpeedZC: 'Speed −0.1× / +0.1× (X: 1.0×)',
+    kSeek15: 'Seek ±15 seconds', kFrame: 'Pause & step 1 frame',
+    kZoom: 'Zoom video (LMB drag to pan)', kRotR: 'Rotate +90° (Shift+R: −90°)',
+    kFlipHV: 'Flip horizontal / vertical', kVol: 'Volume ±5%',
+    kShot: 'Screenshot (PNG)', kFs: 'Fullscreen (auto-hides after 2.5s AFK)',
+    loopOff: 'Off', loopOne: 'Repeat 1', loopAll: 'Repeat all',
+    plEmpty: 'Playlist is empty. Add files or drop a folder.',
+    noTracks: 'No tracks', subsOff: 'Disabled',
+    searchPh: 'Filter playlist…',
+    fFormat: 'Format', fVideo: 'Video', fAudio: 'Audio', fRes: 'Size', fFps: 'FPS', fSr: 'Sample rate'
+  }
+};
+const tr = key => (I18N[S.lang] || I18N.ru)[key] || key;
+
+function applyLang() {
+  document.documentElement.lang = S.lang;
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = tr(el.dataset.i18n); });
+  $('plSearch').placeholder = tr('searchPh');
+  renderLoopBtn();
+  renderPlaylist();
+  renderTracks();
+  renderUpdate(U, true);
+}
+
+function fmtTime(sec) {
+  if (!isFinite(sec) || sec < 0) sec = 0;
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const mm = String(m).padStart(2, '0');
+  const rr = String(r).padStart(2, '0');
+  return h > 0 ? `${h}:${mm}:${rr}` : `${mm}:${rr}`;
+}
+
+function fmtSpeed(sp) {
+  const s = (Math.round(sp * 10) / 10).toFixed(1);
+  return (S.lang === 'ru' ? s.replace('.', ',') : s) + '×';
+}
+
+function showToast(text, action, actionLabel) {
+  const t = $('toast');
+  $('toastText').textContent = text;
+  const btn = $('toastAct');
+  if (action && actionLabel) {
+    btn.textContent = actionLabel;
+    btn.hidden = false;
+    btn.onclick = () => { send(action); t.hidden = true; };
+  } else {
+    btn.hidden = true;
+    btn.onclick = null;
+  }
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 4500 : 2200);
+}
+
+/* ===== 2.5-second AFK Auto-Hide over Video ===== */
+function wakeUi() {
+  document.body.classList.remove('uiHidden');
+  clearTimeout(afkTimer);
+  if (!P.idle && P.hasVideo) {
+    afkTimer = setTimeout(() => {
+      const keepOpen = P.paused || hoveringControls || !!activeDrawer || !$('ctxMenu').hidden || isSeeking || isPanning;
+      if (!keepOpen && !P.idle && P.hasVideo) {
+        document.body.classList.add('uiHidden');
+      }
+    }, 2500);
+  }
+}
+
+let lastMoveX = -1, lastMoveY = -1;
+window.addEventListener('pointermove', e => {
+  if (Math.abs(e.clientX - lastMoveX) >= 2 || Math.abs(e.clientY - lastMoveY) >= 2) {
+    lastMoveX = e.clientX;
+    lastMoveY = e.clientY;
+    wakeUi();
+  }
+});
+window.addEventListener('pointerdown', wakeUi);
+window.addEventListener('wheel', wakeUi, { passive: true });
+
+$('controlsWrap').addEventListener('mouseenter', () => { hoveringControls = true; wakeUi(); });
+$('controlsWrap').addEventListener('mouseleave', () => { hoveringControls = false; wakeUi(); });
+$('sideDrawer').addEventListener('mouseenter', () => { hoveringControls = true; wakeUi(); });
+$('sideDrawer').addEventListener('mouseleave', () => { hoveringControls = false; wakeUi(); });
+
+/* ===== Video Hit Layer: Click=Pause, DblClick=Fullscreen, Wheel=Zoom, LMB Drag=Pan when Zoomed! ===== */
+const hit = $('videoHitLayer');
+let downActive = false;
+let isPanning = false;
+let downX = 0, downY = 0;
+let panStartX = 0, panStartY = 0;
+let curPanX = 0, curPanY = 0;
+let panRafPending = false;
+let clickTimer = null;
+
+hit.addEventListener('pointerdown', e => {
+  closeCtxMenu();
+  if (P.idle || !P.hasVideo) return;
+  if (e.button === 1) {
+    e.preventDefault();
+    send('resetZoom');
+    return;
+  }
+  if (e.button !== 0) return;
+
+  if (activeDrawer) closeDrawer();
+
+  downActive = true;
+  isPanning = false;
+  downX = e.clientX;
+  downY = e.clientY;
+  panStartX = curPanX = P.panX || 0;
+  panStartY = curPanY = P.panY || 0;
+  hit.setPointerCapture(e.pointerId);
+});
+
+hit.addEventListener('pointermove', e => {
+  if (!downActive) return;
+  const zoomed = (P.zoomPct || 100) > 101;
+  if (!zoomed) return;
+  const dx = e.clientX - downX;
+  const dy = e.clientY - downY;
+  if (!isPanning && Math.hypot(dx, dy) > 4) {
+    isPanning = true;
+    clearTimeout(clickTimer);
+    hit.classList.add('panning');
+  }
+  if (isPanning) {
+    const scale = Math.pow(2, P.zoom || 0);
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    curPanX = panStartX + dx / (w * scale);
+    curPanY = panStartY + dy / (h * scale);
+    if (!panRafPending) {
+      panRafPending = true;
+      requestAnimationFrame(() => {
+        panRafPending = false;
+        send('setPan', { x: curPanX, y: curPanY });
+      });
+    }
+  }
+});
+
+hit.addEventListener('pointerup', e => {
+  if (!downActive) return;
+  downActive = false;
+  try { hit.releasePointerCapture(e.pointerId); } catch {}
+  if (isPanning) {
+    isPanning = false;
+    hit.classList.remove('panning');
+    P.panX = curPanX;
+    P.panY = curPanY;
+    return;
+  }
+  if (e.button === 0 && !P.idle && P.hasVideo) {
+    if (e.detail === 1) {
+      clearTimeout(clickTimer);
+      clickTimer = setTimeout(() => send('togglePause'), 210);
+    }
+  }
+});
+
+hit.addEventListener('dblclick', e => {
+  if (P.idle || !P.hasVideo) return;
+  clearTimeout(clickTimer);
+  send('toggleFullscreen');
+});
+
+hit.addEventListener('wheel', e => {
+  if (P.idle || !P.hasVideo) return;
+  e.preventDefault();
+  if (e.ctrlKey) {
+    send('volDelta', { delta: e.deltaY < 0 ? 5 : -5 });
+  } else {
+    send('adjustZoom', { delta: e.deltaY < 0 ? 0.12 : -0.12 });
+  }
+}, { passive: false });
+
+hit.addEventListener('contextmenu', e => {
+  e.preventDefault();
+  if (P.idle) return;
+  openCtxMenu(e.clientX, e.clientY);
+});
+
+function openCtxMenu(x, y) {
+  const m = $('ctxMenu');
+  m.hidden = false;
+  const mw = m.offsetWidth || 224;
+  const mh = m.offsetHeight || 280;
+  m.style.left = Math.min(window.innerWidth - mw - 10, Math.max(10, x)) + 'px';
+  m.style.top = Math.min(window.innerHeight - mh - 10, Math.max(10, y)) + 'px';
+  wakeUi();
+}
+function closeCtxMenu() { $('ctxMenu').hidden = true; }
+function ctxAct(cmd, extra) { closeCtxMenu(); send(cmd, extra || {}); }
+window.addEventListener('pointerdown', e => {
+  if (!$('ctxMenu').hidden && !e.target.closest('#ctxMenu')) closeCtxMenu();
+});
+
+/* ===== Logo Easter-egg Animation ===== */
+let bounceCount = 0;
+function eggBounce() {
+  const el = $('heroEgg');
+  el.classList.remove('bounce', 'wobble');
+  void el.offsetWidth;
+  bounceCount++;
+  el.classList.add(bounceCount % 3 === 0 ? 'wobble' : 'bounce');
+}
+
+/* ===== Theme with Circular View Transition ===== */
+function applyTheme(theme, ev) {
+  const cur = document.documentElement.dataset.theme;
+  if (cur === theme) return;
+  const set = () => { document.documentElement.dataset.theme = theme; };
+  if (!ev || !document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    set();
+    return;
+  }
+  const x = ev.clientX ?? innerWidth - 40;
+  const y = ev.clientY ?? innerHeight - 40;
+  const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  const vt = document.startViewTransition(set);
+  vt.ready.then(() => {
+    document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+      { duration: 360, easing: 'cubic-bezier(.25,.8,.3,1)', pseudoElement: '::view-transition-new(root)' }
+    );
+  }).catch(() => {});
+}
+
+function setTheme(theme, ev) {
+  applyTheme(theme, ev);
+  setSetting('theme', theme);
+}
+function setSetting(key, value) {
+  S[key] = value;
+  renderSettings();
+  send('setSetting', { key, value });
+}
+function toggleBool(key) { setSetting(key, !S[key]); }
+function cycleLoop() {
+  const order = ['off', 'one', 'all'];
+  setSetting('loopMode', order[(order.indexOf(S.loopMode) + 1) % order.length]);
+}
+
+/* ===== Smooth Sliding Right Settings Drawer ===== */
+function openDrawer(tab) {
+  activeDrawer = tab;
+  $('sideDrawer').classList.add('open');
+  ['settings', 'tracks', 'playlist'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
+  document.querySelectorAll('.dtab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  $('btnSettings').setAttribute('aria-pressed', 'true');
+  wakeUi();
+}
+function closeDrawer() {
+  activeDrawer = null;
+  $('sideDrawer').classList.remove('open');
+  $('btnSettings').setAttribute('aria-pressed', 'false');
+  wakeUi();
+}
+function toggleDrawer(tab) {
+  if (activeDrawer) closeDrawer();
+  else openDrawer(tab || 'settings');
+}
+
+/* ===== Rendering State ===== */
+function renderState() {
+  const playingMedia = !P.idle;
+  const isVideo = playingMedia && P.hasVideo;
+  const isAudio = playingMedia && !P.hasVideo;
+
+  document.body.classList.toggle('videoMode', isVideo);
+  document.body.classList.toggle('audioMode', isAudio);
+  document.body.classList.toggle('singleItem', playlist.length <= 1);
+  $('homeView').hidden = playingMedia;
+  $('audioView').hidden = !isAudio;
+  hit.style.pointerEvents = isVideo ? 'auto' : 'none';
+  hit.classList.toggle('zoomable', isVideo && (P.zoomPct || 100) > 101);
+
+  if (!isVideo) {
+    document.body.classList.remove('uiHidden');
+    clearTimeout(afkTimer);
+  } else if (P.paused) {
+    wakeUi();
+  } else if (!afkTimer) {
+    wakeUi();
+  }
+
+  if (isAudio) {
+    const cleanName = P.title || (P.path ? P.path.split(/[\\/]/).pop() : 'ЯйцеПлеер');
+    $('audioTitle').textContent = cleanName;
+    const subParts = [];
+    if (P.audioCodec) subParts.push(P.audioCodec.toUpperCase());
+    if (P.sampleRate) subParts.push(Math.round(P.sampleRate / 100) / 10 + ' kHz');
+    if (P.channels) subParts.push(P.channels === 2 ? 'Stereo' : P.channels === 1 ? 'Mono' : P.channels + ' ch');
+    $('audioSub').textContent = subParts.join('  ·  ') || 'Audio';
+    $('audioDisc').classList.toggle('playing', !P.paused);
+    const spPill = $('audioSpeedPill');
+    if (Math.abs(P.speed - 1.0) > 0.01) {
+      spPill.textContent = fmtSpeed(P.speed);
+      spPill.hidden = false;
+    } else {
+      spPill.hidden = true;
+    }
+  }
+
+  // Bare Play / Pause icon
+  $('playIcon').innerHTML = (!playingMedia || P.paused)
+    ? '<path d="M5.6 3.4L16.4 10L5.6 16.6Z"/>'
+    : '<rect x="5" y="3.8" width="3.4" height="12.4" rx="1.2"/><rect x="11.6" y="3.8" width="3.4" height="12.4" rx="1.2"/>';
+
+  // Thin Gray Seekbar
+  const dur = Math.max(0, P.duration || 0);
+  const pos = isSeeking ? seekPreviewSec : Math.max(0, Math.min(dur || P.timePos, P.timePos || 0));
+  const pct = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
+  $('curTime').textContent = fmtTime(pos);
+  $('durTime').textContent = fmtTime(dur);
+  $('seekFill').style.width = pct + '%';
+  $('seekThumb').style.left = pct + '%';
+
+  // Volume
+  const vol = Math.round(P.volume ?? 100);
+  $('volSlider').value = vol;
+  $('volVal').textContent = P.muted ? '0%' : (vol + '%');
+  $('muteBtn').classList.toggle('on', P.muted);
+  $('volIcon').innerHTML = (P.muted || vol === 0)
+    ? '<path d="M3 7h3l4-3.3v10.6L6 11H3Z" fill="currentColor" stroke="none"/><path d="M12.3 6.8l3.6 4.4M15.9 6.8l-3.6 4.4"/>'
+    : '<path d="M3 7h3l4-3.3v10.6L6 11H3Z" fill="currentColor" stroke="none"/><path d="M12.5 6.4a3.6 3.6 0 0 1 0 5.2M14.5 4.5a6.4 6.4 0 0 1 0 9"/>';
+
+  // Speed
+  const sp = Math.round((P.speed || 1) * 10) / 10;
+  $('spdReadout').textContent = fmtSpeed(sp);
+  $('spdReadout').classList.toggle('modified', Math.abs(sp - 1.0) > 0.01);
+  document.querySelectorAll('.spdPreset').forEach(btn => {
+    const target = parseFloat(btn.dataset.spd);
+    btn.classList.toggle('on', Math.abs(sp - target) < 0.02);
+  });
+
+  // Zoom, Rotation & Flip
+  const rot = ((P.rotate || 0) % 360 + 360) % 360;
+  const zoomPct = P.zoomPct || 100;
+  const zoomed = Math.abs(zoomPct - 100) >= 2;
+  const transformed = rot !== 0 || P.flipH || P.flipV || zoomed;
+  $('rotRBtn').classList.toggle('on', rot !== 0);
+  $('rotTag').hidden = rot === 0;
+  $('rotTag').textContent = rot + '°';
+  $('flipHBtn').classList.toggle('on', !!P.flipH);
+  $('flipVBtn').classList.toggle('on', !!P.flipV);
+  $('zoomPill').hidden = !zoomed;
+  $('zoomPill').textContent = zoomPct + '%';
+  $('resetXformBtn').hidden = !transformed;
+  $('xformCluster').style.opacity = isVideo ? '1' : '.42';
+
+  if (P.chapterListJson !== lastChaptersRaw) {
+    lastChaptersRaw = P.chapterListJson;
+    renderChapters();
+  }
+  if (P.trackListJson !== lastTracksRaw) {
+    lastTracksRaw = P.trackListJson;
+    renderTracks();
+  } else if (activeDrawer === 'tracks') {
+    renderMediaInfo();
+  }
+}
+
+function renderChapters() {
+  const wrap = $('chapterMarks');
+  wrap.innerHTML = '';
+  if (!P.duration || P.duration <= 0) return;
+  try {
+    const chs = JSON.parse(P.chapterListJson || '[]');
+    for (const c of chs) {
+      if (!c.time || c.time <= 0) continue;
+      const pct = (c.time / P.duration) * 100;
+      if (pct > 0.5 && pct < 99.5) {
+        const mark = document.createElement('i');
+        mark.className = 'chapTick';
+        mark.style.left = pct + '%';
+        wrap.appendChild(mark);
+      }
+    }
+  } catch {}
+}
+
+function renderTracks() {
+  let list = [];
+  try { list = JSON.parse(P.trackListJson || '[]'); } catch {}
+  const aWrap = $('audioTrackList');
+  const sWrap = $('subTrackList');
+  aWrap.innerHTML = '';
+  sWrap.innerHTML = '';
+
+  const audios = list.filter(t => t.type === 'audio');
+  const subs = list.filter(t => t.type === 'sub');
+
+  if (audios.length === 0) {
+    aWrap.innerHTML = `<div style="font-size:12.5px;color:var(--dim);padding:4px">${tr('noTracks')}</div>`;
+  } else {
+    for (const t of audios) {
+      const btn = document.createElement('button');
+      btn.className = 'trkBtn' + (t.selected ? ' on' : '');
+      const label = [t.title, t.lang ? t.lang.toUpperCase() : '', `#${t.id}`].filter(Boolean).join(' · ');
+      btn.innerHTML = `<i class="trkDot"></i><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(label)}</span><span class="trkMeta">${esc((t.codec || '').toUpperCase())}</span>`;
+      btn.onclick = () => send('setAudioTrack', { id: String(t.id) });
+      aWrap.appendChild(btn);
+    }
+  }
+
+  const anySubSelected = subs.some(t => t.selected);
+  const offBtn = document.createElement('button');
+  offBtn.className = 'trkBtn' + (!anySubSelected ? ' on' : '');
+  offBtn.innerHTML = `<i class="trkDot"></i><span>${tr('subsOff')}</span>`;
+  offBtn.onclick = () => send('setSubTrack', { id: 'no' });
+  sWrap.appendChild(offBtn);
+
+  for (const t of subs) {
+    const btn = document.createElement('button');
+    btn.className = 'trkBtn' + (t.selected ? ' on' : '');
+    const label = [t.title, t.lang ? t.lang.toUpperCase() : '', `#${t.id}`].filter(Boolean).join(' · ');
+    btn.innerHTML = `<i class="trkDot"></i><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(label)}</span><span class="trkMeta">${esc((t.codec || '').toUpperCase())}</span>`;
+    btn.onclick = () => send('setSubTrack', { id: String(t.id) });
+    sWrap.appendChild(btn);
+  }
+  renderMediaInfo();
+}
+
+function renderMediaInfo() {
+  const card = $('mediaInfoCard');
+  const rows = [];
+  if (P.fileFormat) rows.push([tr('fFormat'), P.fileFormat]);
+  if (P.videoCodec) rows.push([tr('fVideo'), P.videoCodec]);
+  if (P.videoWidth && P.videoHeight) rows.push([tr('fRes'), `${P.videoWidth} × ${P.videoHeight}`]);
+  if (P.fps > 0) rows.push([tr('fFps'), P.fps.toFixed(2).replace(/\.00$/, '')]);
+  if (P.audioCodec) rows.push([tr('fAudio'), P.audioCodec]);
+  if (P.sampleRate) rows.push([tr('fSr'), `${P.sampleRate} Hz (${P.channels || 2} ch)`]);
+  card.innerHTML = rows.length
+    ? rows.map(([k, v]) => `<span>${esc(k)}</span><b title="${esc(v)}">${esc(v)}</b>`).join('')
+    : `<span>—</span><b>—</b>`;
+}
+
+function renderPlaylist() {
+  document.body.classList.toggle('singleItem', playlist.length <= 1);
+  const q = ($('plSearch').value || '').trim().toLowerCase();
+  const wrap = $('plItems');
+  wrap.innerHTML = '';
+  const filtered = playlist
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => !q || (item.name || '').toLowerCase().includes(q));
+
+  if (filtered.length === 0) {
+    wrap.innerHTML = `<div style="padding:18px 6px;font-size:13px;color:var(--dim);text-align:center">${tr('plEmpty')}</div>`;
+    return;
+  }
+  for (const { item, idx } of filtered) {
+    const row = document.createElement('div');
+    row.className = 'plItem' + (idx === playlistIndex ? ' active' : '');
+    row.innerHTML = `
+      <span class="plIdx">${idx === playlistIndex ? '▶' : (idx + 1)}</span>
+      <span class="plName" title="${esc(item.path)}">${esc(item.name)}</span>
+      <button class="plDel" title="Убрать">×</button>
+    `;
+    row.onclick = e => {
+      if (e.target.closest('.plDel')) { e.stopPropagation(); send('removePlaylistIndex', { index: idx }); }
+      else send('playIndex', { index: idx });
+    };
+    wrap.appendChild(row);
+  }
+}
+
+function renderRecent() {
+  const list = S.recent || [];
+  $('recentBox').hidden = list.length === 0;
+  const wrap = $('recentList');
+  wrap.innerHTML = '';
+  for (const r of list.slice(0, 6)) {
+    const btn = document.createElement('button');
+    btn.className = 'rrow';
+    const pct = r.duration > 0 ? Math.min(100, Math.round((r.position / r.duration) * 100)) : 0;
+    const icon = r.isAudio
+      ? '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6 11.5V3.5l7-1.4v8"/><circle cx="4.3" cy="11.8" r="1.8" fill="currentColor"/><circle cx="11.3" cy="10.4" r="1.8" fill="currentColor"/></svg>'
+      : '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.8" y="3" width="12.4" height="10" rx="2.5"/><path d="M6.7 6L10.3 8L6.7 10Z" fill="currentColor" stroke="none"/></svg>';
+    btn.innerHTML = `
+      <span class="rico">${icon}</span>
+      <span class="rinfo">
+        <span class="rname">${esc(r.name)}</span>
+        ${pct > 2 && pct < 98 ? `<span class="rprog"><i style="width:${pct}%"></i></span>` : ''}
+      </span>
+      <span class="rmeta">${r.duration > 0 ? fmtTime(r.duration) : ''}</span>
+    `;
+    btn.title = r.path;
+    btn.onclick = () => send('openPath', { path: r.path });
+    wrap.appendChild(btn);
+  }
+}
+
+function renderLoopBtn() {
+  const map = { off: tr('loopOff'), one: tr('loopOne'), all: tr('loopAll') };
+  $('loopTxt').textContent = map[S.loopMode] || map.off;
+  $('loopBtn').classList.toggle('on', S.loopMode !== 'off');
+  const ab = $('audioLoopBtn');
+  if (ab) {
+    ab.classList.toggle('on', S.loopMode !== 'off');
+    $('audioLoopTag').hidden = S.loopMode !== 'one';
+  }
+}
+
+function renderSettings() {
+  document.querySelectorAll('#themeSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === S.theme));
+  document.querySelectorAll('#langSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === S.lang));
+  document.querySelectorAll('#stepSeg button').forEach(b => b.setAttribute('aria-pressed', Math.abs(parseFloat(b.dataset.v) - S.speedStep) < 0.005));
+  $('sqPitch').classList.toggle('on', !!S.pitchCorrection);
+  $('sqHwdec').classList.toggle('on', !!S.hwdec);
+  $('sqRemember').classList.toggle('on', !!S.rememberPosition);
+  $('sqTop').classList.toggle('on', !!S.alwaysOnTop);
+  if ($('sqAutoUpd')) $('sqAutoUpd').classList.toggle('on', S.autoUpdate !== false);
+  $('shotDirVal').textContent = S.screenshotDir || '—';
+  $('shotDirVal').title = S.screenshotDir || '';
+  renderLoopBtn();
+  renderRecent();
+}
+
+function renderUpdate(u, force) {
+  if (!u) return;
+  U = { ...U, ...u };
+  if (U.currentVer) appVersion = U.currentVer;
+
+  const hold = !force && Date.now() < updHoldUntil && U.state !== 'load';
+  const st = hold ? 'check' : (U.state || 'idle');
+  const busy = st === 'check' || st === 'load';
+  const found = st === 'found';
+
+  const btn = $('updBtn');
+  btn.textContent = st === 'check' ? tr('updChecking')
+    : st === 'load' ? tr('updLoading')
+    : found ? (tr('updTo') + (U.ver || ''))
+    : tr('checkUpd');
+  btn.disabled = busy;
+  btn.classList.toggle('busy', busy);
+  btn.classList.toggle('new', found);
+
+  $('btnSettings').classList.toggle('hasUpdate', found);
+  $('vVer').textContent = 'ЯйцеПлеер ' + appVersion + ' · by owori' + (st === 'fresh' ? (' · ' + tr('updLatest')) : '');
+  $('updErr').hidden = st !== 'error';
+  $('updErrText').textContent = U.error || '';
+
+  const over = $('updOver');
+  if (st === 'load') {
+    over.hidden = false;
+    $('updOverText').textContent = tr('updTo') + (U.ver || '…');
+    $('updOverSub').textContent = tr('updRestart');
+    const bar = $('updOverBar');
+    const known = typeof U.progress === 'number' && U.progress >= 0;
+    bar.classList.toggle('known', known);
+    bar.style.setProperty('--p', (known ? U.progress : 0) + '%');
+  } else {
+    over.hidden = true;
+  }
+
+  if (found && U.autoReady && U.ver && updReadyToasted !== U.ver) {
+    updReadyToasted = U.ver;
+    const t = $('toast');
+    $('toastText').textContent = tr('updReadyToast') + U.ver;
+    const act = $('toastAct');
+    act.textContent = tr('updInstallNow');
+    act.hidden = false;
+    act.onclick = () => { t.hidden = true; send('checkUpdate', { apply: true }); };
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 7000);
+  }
+}
+
+function updClick() {
+  const apply = U.state === 'found';
+  updHoldUntil = Date.now() + 750;
+  renderUpdate({ state: apply ? 'load' : 'check', error: '' }, true);
+  send('checkUpdate', { apply });
+  setTimeout(() => renderUpdate(U, true), 800);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/* ===== Seekbar Interaction (Tooltip Floats Cleanly Over Video!) ===== */
+const seekWrap = $('seekWrap');
+function calcSeekTime(clientX) {
+  const rect = $('seekTrack').getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+  return ratio * (P.duration || 0);
+}
+function updateSeekTip(clientX) {
+  const rect = $('seekTrack').getBoundingClientRect();
+  const x = Math.max(24, Math.min(rect.width - 24, clientX - rect.left));
+  const t = calcSeekTime(clientX);
+  $('seekTip').style.left = x + 'px';
+  $('seekTip').textContent = fmtTime(t);
+  return t;
+}
+
+seekWrap.addEventListener('pointerdown', e => {
+  if (!P.duration || P.duration <= 0) return;
+  isSeeking = true;
+  seekWrap.classList.add('dragging');
+  seekWrap.setPointerCapture(e.pointerId);
+  seekPreviewSec = updateSeekTip(e.clientX);
+  renderState();
+  send('seek', { seconds: seekPreviewSec });
+});
+seekWrap.addEventListener('pointermove', e => {
+  const t = updateSeekTip(e.clientX);
+  if (isSeeking) {
+    seekPreviewSec = t;
+    renderState();
+    send('seek', { seconds: seekPreviewSec });
+  }
+});
+seekWrap.addEventListener('pointerup', e => {
+  if (!isSeeking) return;
+  isSeeking = false;
+  seekWrap.classList.remove('dragging');
+  try { seekWrap.releasePointerCapture(e.pointerId); } catch {}
+});
+
+/* ===== Collapsible Volume Slider (Reliably collapses after adjusting!) ===== */
+const volSlider = $('volSlider');
+const volPill = $('volPill');
+function endVolDrag() {
+  volPill.classList.remove('dragging');
+  if (document.activeElement === volSlider) volSlider.blur();
+}
+volSlider.addEventListener('pointerdown', () => volPill.classList.add('dragging'));
+volSlider.addEventListener('pointerup', endVolDrag);
+volSlider.addEventListener('pointercancel', endVolDrag);
+volSlider.addEventListener('change', endVolDrag);
+window.addEventListener('pointerup', endVolDrag);
+volPill.addEventListener('mouseleave', () => {
+  if (!volPill.classList.contains('dragging') && document.activeElement === volSlider) {
+    volSlider.blur();
+  }
+});
+volSlider.addEventListener('input', e => {
+  const v = parseInt(e.target.value, 10);
+  P.volume = v;
+  P.muted = false;
+  $('volVal').textContent = v + '%';
+  send('setVolume', { volume: v });
+});
+volPill.addEventListener('wheel', e => {
+  e.preventDefault();
+  send('volDelta', { delta: e.deltaY < 0 ? 5 : -5 });
+}, { passive: false });
+
+$('plSearch').addEventListener('focus', () => send('inputFocus', { focused: true }));
+$('plSearch').addEventListener('blur', () => send('inputFocus', { focused: false }));
+$('plSearch').addEventListener('input', renderPlaylist);
+
+/* ===== Drag & Drop ===== */
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('dropOverlay').classList.add('show'); });
+window.addEventListener('dragover', e => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; });
+window.addEventListener('dragleave', e => { e.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0) $('dropOverlay').classList.remove('show'); });
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('dropOverlay').classList.remove('show');
+  const files = [...(e.dataTransfer?.files || [])];
+  if (files.length && window.chrome?.webview?.postMessageWithAdditionalObjects) {
+    window.chrome.webview.postMessageWithAdditionalObjects('dropFiles', files);
+  }
+});
+
+/* ===== Keyboard Shortcuts (EN & RU layouts via physical e.code) ===== */
+window.addEventListener('keydown', e => {
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    if (e.code === 'Escape') document.activeElement.blur();
+    return;
+  }
+  wakeUi();
+  const ctrl = e.ctrlKey || e.metaKey;
+  const shift = e.shiftKey;
+  const alt = e.altKey;
+
+  if (alt && e.code === 'Enter') { e.preventDefault(); send('toggleFullscreen'); return; }
+  if (ctrl) {
+    if (e.code === 'KeyO') { e.preventDefault(); send('openFile'); return; }
+    if (e.code === 'Digit0' || e.code === 'Numpad0') { e.preventDefault(); send('resetTransform'); return; }
+    return;
+  }
+
+  let handled = true;
+  switch (e.code) {
+    case 'KeyZ': send('adjustSpeed', { delta: -(S.speedStep || 0.1) }); break;
+    case 'KeyC': send('adjustSpeed', { delta: (S.speedStep || 0.1) }); break;
+    case 'KeyX': send('setSpeed', { speed: 1.0 }); break;
+    case 'KeyR': send('rotateBy', { deg: shift ? -90 : 90 }); break;
+    case 'KeyH': send('flipH'); break;
+    case 'KeyV': send('flipV'); break;
+    case 'Space':
+    case 'KeyK': if (!P.idle) send('togglePause'); break;
+    case 'ArrowLeft':
+      if (!P.idle) {
+        if (shift) send('frameStep', { forward: false });
+        else send('seekRel', { delta: -15 });
+      }
+      break;
+    case 'ArrowRight':
+      if (!P.idle) {
+        if (shift) send('frameStep', { forward: true });
+        else send('seekRel', { delta: 15 });
+      }
+      break;
+    case 'ArrowUp': send('volDelta', { delta: 5 }); break;
+    case 'ArrowDown': send('volDelta', { delta: -5 }); break;
+    case 'KeyM': send('toggleMute'); break;
+    case 'KeyF':
+    case 'F11': send('toggleFullscreen'); break;
+    case 'Escape':
+      if (!$('ctxMenu').hidden) closeCtxMenu();
+      else if (isFullscreen) send('toggleFullscreen');
+      else if (activeDrawer) closeDrawer();
+      break;
+    case 'Period': if (!P.idle) send('frameStep', { forward: true }); break;
+    case 'Comma': if (!P.idle) send('frameStep', { forward: false }); break;
+    case 'KeyS': if (!P.idle) send('screenshot'); break;
+    case 'KeyT': send('toggleAlwaysOnTop'); break;
+    case 'PageUp': send('playPrev'); break;
+    case 'PageDown': send('playNext'); break;
+    case 'Digit1': if (shift) send('setSpeed', { speed: 0.5 }); else if (!P.idle) send('seekPercent', { pct: 0.1 }); break;
+    case 'Digit2': if (shift) send('setSpeed', { speed: 1.0 }); else if (!P.idle) send('seekPercent', { pct: 0.2 }); break;
+    case 'Digit3': if (shift) send('setSpeed', { speed: 1.5 }); else if (!P.idle) send('seekPercent', { pct: 0.3 }); break;
+    case 'Digit4': if (shift) send('setSpeed', { speed: 2.0 }); else if (!P.idle) send('seekPercent', { pct: 0.4 }); break;
+    case 'Digit5': if (!P.idle) send('seekPercent', { pct: 0.5 }); break;
+    case 'Digit6': if (!P.idle) send('seekPercent', { pct: 0.6 }); break;
+    case 'Digit7': if (!P.idle) send('seekPercent', { pct: 0.7 }); break;
+    case 'Digit8': if (!P.idle) send('seekPercent', { pct: 0.8 }); break;
+    case 'Digit9': if (!P.idle) send('seekPercent', { pct: 0.9 }); break;
+    case 'Digit0':
+      if (Math.abs((P.zoomPct || 100) - 100) >= 2) send('resetZoom');
+      else if (!P.idle) send('seek', { seconds: 0 });
+      break;
+    default: handled = false;
+  }
+  if (handled) e.preventDefault();
+});
+
+/* ===== Real FFT Monochrome Audio Visualizer (Driven Strictly by Real Audio Volume & Frequencies!) ===== */
+const vizCanvas = $('vizCanvas');
+const vizCtx = vizCanvas.getContext('2d');
+const SPEC_N = 32;
+const targetBands = new Float32Array(SPEC_N);
+const dispBands = new Float32Array(SPEC_N);
+let targetRms = 0;
+let dispRms = 0;
+let lastSpecMs = 0;
+let lastVizW = 0, lastVizH = 0, lastVizDpr = 0;
+
+function drawViz() {
+  requestAnimationFrame(drawViz);
+  if ($('audioView').hidden) return;
+
+  const rect = vizCanvas.getBoundingClientRect();
+  const cw = Math.max(180, Math.round(rect.width || 440));
+  const ch = Math.max(40, Math.round(rect.height || 68));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (cw !== lastVizW || ch !== lastVizH || dpr !== lastVizDpr) {
+    lastVizW = cw; lastVizH = ch; lastVizDpr = dpr;
+    vizCanvas.width = Math.round(cw * dpr);
+    vizCanvas.height = Math.round(ch * dpr);
+  }
+
+  vizCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  vizCtx.clearRect(0, 0, cw, ch);
+
+  const stale = (performance.now() - lastSpecMs) > 200;
+  const active = !P.idle && !P.hasVideo && !P.paused && !P.muted && !stale;
+  if (!active) {
+    for (let i = 0; i < SPEC_N; i++) targetBands[i] *= 0.72;
+    targetRms *= 0.72;
+  }
+
+  dispRms += (targetRms - dispRms) * (targetRms > dispRms ? 0.35 : 0.16);
+  const ring = $('audioDiscRing');
+  const eggSvg = $('audioEggSvg');
+  if (ring) {
+    const rOpacity = Math.min(0.85, dispRms * 1.15);
+    const rScale = 0.96 + dispRms * 0.16;
+    ring.style.opacity = rOpacity > 0.01 ? rOpacity.toFixed(3) : '0';
+    ring.style.transform = `scale(${rScale.toFixed(3)})`;
+  }
+  if (eggSvg) {
+    const eScale = 1 + dispRms * 0.055;
+    eggSvg.style.transform = `scale(${eScale.toFixed(3)})`;
+  }
+
+  const bw = Math.max(3.5, Math.min(5.5, (cw / SPEC_N) * 0.44));
+  const gap = (cw - SPEC_N * bw) / (SPEC_N - 1);
+  const fillCol = getComputedStyle(document.documentElement).getPropertyValue('--trackFillHi').trim() || '#DCDCDC';
+  const maxBarH = ch - 6;
+
+  vizCtx.fillStyle = fillCol;
+  for (let i = 0; i < SPEC_N; i++) {
+    const tgt = targetBands[i];
+    const k = tgt > dispBands[i] ? 0.42 : 0.19;
+    dispBands[i] += (tgt - dispBands[i]) * k;
+    const v = Math.max(0, Math.min(1, dispBands[i]));
+    const bh = Math.max(3.5, v * maxBarH);
+    const x = i * (bw + gap);
+    const y = (ch - bh) * 0.5;
+    vizCtx.globalAlpha = 0.22 + v * 0.76;
+    vizCtx.beginPath();
+    vizCtx.roundRect(x, y, bw, bh, bw * 0.5);
+    vizCtx.fill();
+  }
+  vizCtx.globalAlpha = 1;
+}
+requestAnimationFrame(drawViz);
+
+/* ===== Receive Messages from C# Host ===== */
+window.chrome?.webview?.addEventListener('message', e => {
+  const m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+  if (!m || !m.type) return;
+
+  switch (m.type) {
+    case 'init':
+      S = { ...S, ...(m.settings || {}) };
+      if (m.version) appVersion = m.version;
+      document.documentElement.dataset.theme = S.theme || 'dark';
+      playlist = m.playlist || [];
+      playlistIndex = m.playlistIndex ?? -1;
+      P = { ...P, ...(m.state || {}) };
+      isFullscreen = !!m.fullscreen;
+      applyLang();
+      renderSettings();
+      renderPlaylist();
+      renderState();
+      if (m.update) renderUpdate(m.update, true);
+      if (m.updated) setTimeout(() => showToast('✓ ' + tr('updDoneToast') + appVersion), 700);
+      break;
+    case 'update':
+      if (m.update) renderUpdate(m.update);
+      break;
+    case 'state':
+      P = { ...P, ...(m.state || {}) };
+      renderState();
+      break;
+    case 'settings':
+      S = { ...S, ...(m.settings || {}) };
+      applyLang();
+      renderSettings();
+      break;
+    case 'playlist':
+      playlist = m.playlist || [];
+      playlistIndex = m.playlistIndex ?? -1;
+      renderPlaylist();
+      break;
+    case 'fullscreen':
+      isFullscreen = !!m.fullscreen;
+      $('fsIcon').innerHTML = isFullscreen
+        ? '<path d="M6.5 3v3.5H3M11.5 3v3.5H15M6.5 15v-3.5H3M11.5 15v-3.5H15"/>'
+        : '<path d="M3 6.5V3h3.5M15 6.5V3h-3.5M3 11.5V15h3.5M15 11.5V15h-3.5"/>';
+      wakeUi();
+      break;
+    case 'speedHud':
+      if (!P.hasVideo) showToast((S.lang === 'en' ? 'Speed: ' : 'Скорость: ') + fmtSpeed(m.speed));
+      break;
+    case 'toast':
+      showToast(m.text, m.action, m.actionLabel);
+      break;
+    case 'spectrum':
+      if (Array.isArray(m.bands)) {
+        const len = Math.min(SPEC_N, m.bands.length);
+        for (let i = 0; i < len; i++) targetBands[i] = Math.max(0, Math.min(1, (m.bands[i] || 0) / 100));
+        targetRms = Math.max(0, Math.min(1, (m.rms || 0) / 100));
+        lastSpecMs = performance.now();
+      }
+      break;
+    case 'escape':
+      if (!$('ctxMenu').hidden) closeCtxMenu();
+      else if (activeDrawer) closeDrawer();
+      break;
+  }
+});
+
+send('ready');
+</script>
+</body>
+</html>

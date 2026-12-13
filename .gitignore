@@ -1,0 +1,15 @@
+# Binaries & build outputs
+*.exe
+*.dll
+*.pdb
+*.zip
+*.log
+
+# Build staging
+installer/_stage/
+installer/_upd/
+installer/payload.zip
+bin/
+obj/
+dist/
+.vs/
