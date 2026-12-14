@@ -120,7 +120,8 @@ namespace YaytsePlayer
         private volatile bool _histogramOpen = false;
         private readonly ManualResetEventSlim _histWake = new ManualResetEventSlim(false);
         private Thread _histThread;
-        private int _lastResizeOverlayTick = 0;
+        private long _lastResizeOverlayTick;
+        private readonly Timer _resizeOverlayTimer = new Timer { Interval = 15 };
 
         private Panel _videoPanel;
         private OverlayForm _overlay;
@@ -132,7 +133,7 @@ namespace YaytsePlayer
 
         // Photo viewer state (Filmstrip, Edit, Resize, Print, Recycle Bin)
         private bool _isPhotoMode = false;
-        private string _photoPath = "";
+        private volatile string _photoPath = "";
         private readonly List<string> _photoList = new List<string>();
         private int _photoIndex = -1;
         private long _photoVersion = 1;
@@ -142,7 +143,7 @@ namespace YaytsePlayer
         private bool _mpvReady = false;
         private bool _inputFocused = false;
         private bool _isFullscreen = false;
-        private bool _closing = false;
+        private volatile bool _closing = false;
         private bool _inSizeMove = false;
         private bool _overlayHiddenForResize = false;
         private Rectangle _lastOverlayRect = Rectangle.Empty;
@@ -240,6 +241,11 @@ namespace YaytsePlayer
 
             _posSaveTimer.Tick += delegate { SaveCurrentPosition(false); };
             _posSaveTimer.Start();
+            _resizeOverlayTimer.Tick += delegate
+            {
+                _resizeOverlayTimer.Stop();
+                if (!_closing && _inSizeMove) SyncOverlayBounds(false);
+            };
 
             Application.AddMessageFilter(this);
 
@@ -309,6 +315,7 @@ namespace YaytsePlayer
             else if (m.Msg == WM_EXITSIZEMOVE)
             {
                 _inSizeMove = false;
+                _resizeOverlayTimer.Stop();
                 base.WndProc(ref m);
                 if (_overlayHiddenForResize && _overlay != null && !_overlay.IsDisposed)
                 {
@@ -354,7 +361,7 @@ namespace YaytsePlayer
             // During active drag-resizing over playing video, avoid stalling GPU with 120Hz WebView2 ResizeBuffers!
             if (_inSizeMove && !forceSize && (w != _sizeBeforeMove.Width || h != _sizeBeforeMove.Height))
             {
-                if (_mpvReady && _mpv.CachedHasVideo)
+                if (!_isPhotoMode && _mpvReady && _mpv.CachedHasVideo)
                 {
                     if (_overlay.Visible)
                     {
@@ -363,10 +370,18 @@ namespace YaytsePlayer
                     }
                     return;
                 }
-                // For audio / home screens, throttle WebView2 resize to ~30fps
-                int nowTick = Environment.TickCount;
-                if (unchecked(nowTick - _lastResizeOverlayTick) < 33) return;
-                _lastResizeOverlayTick = nowTick;
+                // Coalesce repeated native messages, including the last size if the pointer pauses.
+                if (target.Size != _lastOverlayRect.Size)
+                {
+                    long now = Stopwatch.GetTimestamp();
+                    if ((now - _lastResizeOverlayTick) * 1000 < Stopwatch.Frequency * 14)
+                    {
+                        if (!_resizeOverlayTimer.Enabled) _resizeOverlayTimer.Start();
+                        return;
+                    }
+                    _resizeOverlayTimer.Stop();
+                    _lastResizeOverlayTick = now;
+                }
             }
             if (!_inSizeMove && !_isFullscreen && WindowState == FormWindowState.Normal && !_isCompactAudio && Width >= 640 && Height >= 380)
             {
@@ -665,6 +680,7 @@ namespace YaytsePlayer
         private void PlayerForm_FormClosing(object sender, FormClosingEventArgs e)
         {
             _closing = true;
+            _resizeOverlayTimer.Dispose();
             _pipeRunning = false;
             try { _histWake.Set(); } catch { }
             try
@@ -683,7 +699,7 @@ namespace YaytsePlayer
             try { if (_overlay != null && !_overlay.IsDisposed) _overlay.Close(); } catch { }
         }
 
-        private void WebView_WebResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        private async void WebView_WebResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
         {
             try
             {
@@ -707,61 +723,43 @@ namespace YaytsePlayer
                     return;
                 }
 
-                if (isThumb)
+                // Return to the WebView message pump before decoding or encoding a large image.
+                var deferral = e.GetDeferral();
+                try
                 {
-                    var deferral = e.GetDeferral();
-                    ThreadPool.QueueUserWorkItem(delegate
+                    string mime = "image/jpeg";
+                    bool thumbnail = false;
+                    bool doc = DocumentPreview.Handles(filePath);
+                    Func<bool> stale = delegate
                     {
-                        byte[] bytes = null;
-                        string mime = "image/jpeg";
-                        try { bytes = PhotoTools.GetThumbnailBytes(filePath, out mime); } catch { }
-                        try
-                        {
-                            if (!IsDisposed && IsHandleCreated)
-                            {
-                                BeginInvoke((Action)delegate
-                                {
-                                    try
-                                    {
-                                        if (_webView != null && _webView.CoreWebView2 != null && bytes != null && bytes.Length > 0)
-                                        {
-                                            var ms = new MemoryStream(bytes);
-                                            e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
-                                                ms, 200, "OK",
-                                                "Content-Type: " + mime + "\r\nCache-Control: max-age=60\r\nAccess-Control-Allow-Origin: *"
-                                            );
-                                        }
-                                        else if (_webView != null && _webView.CoreWebView2 != null)
-                                        {
-                                            e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
-                                        }
-                                    }
-                                    catch { }
-                                    finally { try { deferral.Complete(); } catch { } }
-                                });
-                            }
-                            else { try { deferral.Complete(); } catch { } }
-                        }
-                        catch { try { deferral.Complete(); } catch { } }
+                        return _closing || (doc && !isThumb &&
+                            !string.Equals(filePath, _photoPath, StringComparison.OrdinalIgnoreCase));
+                    };
+                    byte[] data = await Task.Run(delegate
+                    {
+                        if (stale()) return null;
+                        return isThumb ? PhotoTools.GetThumbnailBytes(filePath, out mime) :
+                            PhotoTools.GetImageResponseBytes(filePath, out mime, out thumbnail, stale);
                     });
+                    if (_closing || IsDisposed || _webView == null || _webView.CoreWebView2 == null) return;
+                    var env = _webView.CoreWebView2.Environment;
+                    if (data == null || data.Length == 0 || stale())
+                    {
+                        e.Response = env.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                        return;
+                    }
+                    if (!isThumb && thumbnail)
+                        PostJson(new { type = "previewThumbnail", path = filePath });
+                    e.Response = env.CreateWebResourceResponse(new MemoryStream(data, false), 200, "OK",
+                        "Content-Type: " + mime + "\r\nCache-Control: " + (isThumb ? "max-age=60" : "no-store") +
+                        "\r\nAccess-Control-Allow-Origin: *");
                 }
-                else
+                catch (Exception)
                 {
-                    string mime;
-                    var bytes = PhotoTools.GetImageResponseBytes(filePath, out mime);
-                    if (bytes != null && bytes.Length > 0)
-                    {
-                        var ms = new MemoryStream(bytes);
-                        e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
-                            ms, 200, "OK",
-                            "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *"
-                        );
-                    }
-                    else
-                    {
-                        e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
-                    }
+                    if (!_closing && _webView != null && _webView.CoreWebView2 != null)
+                        e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(null, 500, "Error", "Access-Control-Allow-Origin: *");
                 }
+                finally { try { deferral.Complete(); } catch { } }
             }
             catch
             {
@@ -824,6 +822,8 @@ namespace YaytsePlayer
                     case Keys.Left: StepPhoto(-1); return true;
                     case Keys.Right: StepPhoto(1); return true;
                     case Keys.Delete: DeleteCurrentPhoto(); return true;
+                    case Keys.D1:
+                    case Keys.NumPad1: PostJson(new { type = "photoAction", action = "actual" }); return true;
                     case Keys.E: PostJson(new { type = "photoAction", action = "toggleEdit" }); return true;
                     case Keys.L: PostJson(new { type = "photoAction", action = "toggleFilmstrip" }); return true;
                     case Keys.R: PostJson(new { type = "photoAction", action = "rotate", deg = shift ? -90 : 90 }); return true;
@@ -1102,6 +1102,7 @@ namespace YaytsePlayer
         private void DeleteCurrentPhoto()
         {
             if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath) || !File.Exists(_photoPath)) return;
+            if (DocumentPreview.Handles(_photoPath)) return;
             string victim = _photoPath;
             int idx = _photoIndex;
             if (PhotoTools.MoveToRecycleBin(victim))
@@ -1144,6 +1145,7 @@ namespace YaytsePlayer
         private void HandlePhotoResize(int w, int h, string format, int quality, bool overwrite, string fallbackDataUrl)
         {
             if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath) || !File.Exists(_photoPath)) return;
+            if (DocumentPreview.Handles(_photoPath)) return;
             string dst = _photoPath;
             string fmt = string.IsNullOrWhiteSpace(format) ? (Path.GetExtension(_photoPath) ?? ".png").TrimStart('.').ToLowerInvariant() : format.ToLowerInvariant();
             if (fmt == "jpeg") fmt = "jpg";
@@ -1207,6 +1209,7 @@ namespace YaytsePlayer
             if (fmt == "jpeg" || fmt == "jfif" || fmt == "jpe") fmt = "jpg";
             if (fmt != "jpg" && fmt != "png" && fmt != "webp" && fmt != "bmp") fmt = "png";
 
+            if (DocumentPreview.Handles(_photoPath)) return;
             string dst = _photoPath;
             if (!overwrite)
             {
@@ -1275,6 +1278,7 @@ namespace YaytsePlayer
                 {
                     path = p,
                     name = Path.GetFileName(p),
+                    previewOnly = DocumentPreview.Handles(p),
                     thumbUrl = "https://media.yaytseplayer/thumb?p=" + Uri.EscapeDataString(p) + "&v=" + verStr
                 }).ToArray();
             }
@@ -1291,6 +1295,7 @@ namespace YaytsePlayer
                     path = meta.path,
                     name = meta.name,
                     format = meta.format,
+                    previewOnly = DocumentPreview.Handles(meta.path),
                     width = meta.width,
                     height = meta.height,
                     fileSize = meta.fileSize,
@@ -1461,9 +1466,9 @@ namespace YaytsePlayer
                 dlg.Title = _settings.lang == "en" ? "Open media files" : "Открыть видео, аудио или фото";
                 dlg.Multiselect = true;
                 dlg.Filter =
-                    "Все медиафайлы|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka;*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.avif;*.svg|" +
+                    "Все медиафайлы|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka;*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.avif;*.heic;*.heif;*.svg;*.arw;*.psd|" +
                     "Видео|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.rmvb;*.asf;*.mxf|" +
-                    "Изображения|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.jfif;*.avif;*.svg|" +
+                    "Изображения|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.jfif;*.avif;*.heic;*.heif;*.svg;*.arw;*.psd|" +
                     "Аудио|*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka;*.wv;*.mpc|" +
                     "Все файлы (*.*)|*.*";
                 if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && dlg.FileNames.Length > 0)

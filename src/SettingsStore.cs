@@ -96,7 +96,7 @@ namespace YaytsePlayer
                         if (text.IndexOf("\"quickLook\"", StringComparison.OrdinalIgnoreCase) < 0)
                             s.quickLook = true;
                         s.filmstripOpen = false;
-                        if (s.quickLookZoom < -1.5 || s.quickLookZoom > 3.5) s.quickLookZoom = 0.0;
+                        if (s.quickLookZoom < -2.0 || s.quickLookZoom > 4.0) s.quickLookZoom = 0.0;
                         if (s.lastSeenVersion == null) s.lastSeenVersion = "";
                         if (s.recent == null) s.recent = new List<RecentItem>();
                         if (s.positions == null) s.positions = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
