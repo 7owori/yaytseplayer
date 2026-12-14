@@ -1,0 +1,2628 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Timer = System.Windows.Forms.Timer;
+
+namespace YaytsePlayer
+{
+    public static class QuickLookControl
+    {
+        public const string MutexName = "YaytsePlayer_QuickLook_Mutex_v1";
+        public const string PipeName = "YaytsePlayer_QuickLook_Pipe_v1";
+        public const string RunValueName = "YaytsePlayerQuickLook";
+        private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        public static readonly HashSet<string> VideoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".m4v",
+            ".ts", ".m2ts", ".mts", ".vob", ".3gp", ".3g2", ".ogv", ".rm", ".rmvb", ".asf",
+            ".divx", ".f4v", ".mxf", ".gif", ".webp"
+        };
+
+        public static readonly HashSet<string> AudioExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".aac", ".m4a", ".wma", ".alac",
+            ".ape", ".ac3", ".eac3", ".dts", ".aiff", ".aif", ".mka", ".wv", ".mpc", ".amr",
+            ".caf", ".spx", ".mid", ".midi", ".mp2", ".ra", ".tta", ".tak"
+        };
+
+        public static bool IsAudioOnlyExt(string path)
+        {
+            return AudioExts.Contains(Path.GetExtension(path) ?? "");
+        }
+
+        public static bool IsSupportedMedia(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            var ext = Path.GetExtension(path) ?? "";
+            return VideoExts.Contains(ext) || AudioExts.Contains(ext);
+        }
+
+        public static void SyncAutoStart(bool enabled, string exePath)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKeyPath))
+                {
+                    if (k == null) return;
+                    if (enabled && !string.IsNullOrWhiteSpace(exePath))
+                    {
+                        k.SetValue(RunValueName, "\"" + exePath + "\" --quicklook");
+                    }
+                    else
+                    {
+                        k.DeleteValue(RunValueName, false);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static bool IsDaemonRunning()
+        {
+            try
+            {
+                Mutex existing;
+                if (Mutex.TryOpenExisting(MutexName, out existing))
+                {
+                    existing.Dispose();
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static void EnsureDaemonRunning(string exePath)
+        {
+            if (IsDaemonRunning()) return;
+            if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath)) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(exePath, "--quicklook")
+                {
+                    WorkingDirectory = Path.GetDirectoryName(exePath),
+                    UseShellExecute = false
+                });
+            }
+            catch { }
+        }
+
+        public static bool SendCommand(string command, int timeoutMs = 300)
+        {
+            try
+            {
+                using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                {
+                    client.Connect(timeoutMs);
+                    using (var sw = new StreamWriter(client, Encoding.UTF8))
+                    {
+                        sw.WriteLine(command);
+                        sw.Flush();
+                    }
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void StopDaemon()
+        {
+            SendCommand("__QUIT__", 250);
+        }
+
+        public static void NotifySettingsChanged()
+        {
+            SendCommand("__RELOAD_SETTINGS__", 200);
+        }
+    }
+
+    /// <summary>
+    /// Fast Win32 guard + COM IShellWindows resolver supporting Windows 10, Windows 11 Tabbed Explorer, and Desktop.
+    /// Zero clipboard pollution and zero blocking inside WH_KEYBOARD_LL.
+    /// </summary>
+    internal static class ExplorerSelection
+    {
+        private const int SWC_DESKTOP = 0x08;
+        private const int SWFO_NEEDDISPATCH = 0x01;
+        private static readonly Guid CLSID_ShellWindows = new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39");
+        private static readonly Guid SID_STopLevelBrowser = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+        private static readonly Guid IID_IShellBrowser = new Guid("000214E2-0000-0000-C000-000000000046");
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct GUITHREADINFO
+        {
+            public int cbSize;
+            public int flags;
+            public IntPtr hwndActive;
+            public IntPtr hwndFocus;
+            public IntPtr hwndCapture;
+            public IntPtr hwndMenuOwner;
+            public IntPtr hwndMoveSize;
+            public IntPtr hwndCaret;
+            public RECT rcCaret;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindowEx(IntPtr hWndParent, IntPtr hWndChildAfter, string lpszClass, string lpszWindow);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface IShellWindows
+        {
+            [DispId(1610743808)] int Count { get; }
+            [DispId(0)] [return: MarshalAs(UnmanagedType.IDispatch)] object Item([In, Optional] object index);
+            [DispId(-4)] [return: MarshalAs(UnmanagedType.IUnknown)] object _NewEnum();
+            void Register([In, MarshalAs(UnmanagedType.IDispatch)] object pid, [In] int hwnd, [In] int swClass, out int plCookie);
+            void RegisterPending([In] int lThreadId, [In] ref object pvarloc, [In] ref object pvarlocRoot, [In] int swClass, out int plCookie);
+            void Revoke([In] int lCookie);
+            void OnNavigate([In] int lCookie, [In] ref object pvarloc);
+            void OnActivated([In] int lCookie, [In, MarshalAs(UnmanagedType.VariantBool)] bool fActive);
+            [return: MarshalAs(UnmanagedType.IDispatch)]
+            object FindWindowSW([In] ref object pvarloc, [In] ref object pvarlocRoot, [In] int swClass, out int pHWND, [In] int swfwOptions);
+            void OnCreated([In] int lCookie, [In, MarshalAs(UnmanagedType.IUnknown)] object punk);
+            void ProcessAttachDetach([In, MarshalAs(UnmanagedType.VariantBool)] bool fAttach);
+        }
+
+        [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IServiceProviderCom
+        {
+            [PreserveSig]
+            int QueryService(ref Guid guidService, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object ppvObject);
+        }
+
+        [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellBrowser
+        {
+            [PreserveSig]
+            int GetWindow(out IntPtr phwnd);
+            [PreserveSig]
+            int ContextSensitiveHelp(bool fEnterMode);
+        }
+
+        private static string GetWndClass(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return "";
+            var sb = new StringBuilder(128);
+            GetClassName(hwnd, sb, sb.Capacity);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Ultra-fast (<0.1ms) check safe to call directly from WH_KEYBOARD_LL!
+        /// Returns true ONLY when Explorer or Desktop file list is focused (never when renaming/searching/typing).
+        /// </summary>
+        public static bool IsFileListFocused(out IntPtr fgHwnd, out IntPtr focusHwnd, out bool isDesktop)
+        {
+            fgHwnd = GetForegroundWindow();
+            focusHwnd = IntPtr.Zero;
+            isDesktop = false;
+            if (fgHwnd == IntPtr.Zero) return false;
+
+            string fgClass = GetWndClass(fgHwnd);
+            bool isExplorer = fgClass == "CabinetWClass" || fgClass == "ExploreWClass";
+            isDesktop = fgClass == "Progman" || fgClass == "WorkerW";
+            if (!isExplorer && !isDesktop) return false;
+
+            if (isDesktop)
+            {
+                // Make sure this WorkerW actually hosts the Desktop SHELLDLL_DefView
+                if (fgClass == "WorkerW" && FindWindowEx(fgHwnd, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero)
+                    return false;
+            }
+
+            uint pid;
+            uint tid = GetWindowThreadProcessId(fgHwnd, out pid);
+            var gti = new GUITHREADINFO { cbSize = Marshal.SizeOf(typeof(GUITHREADINFO)) };
+            if (!GetGUIThreadInfo(tid, ref gti)) return false;
+
+            focusHwnd = gti.hwndFocus;
+            if (focusHwnd == IntPtr.Zero)
+                return isDesktop;
+
+            string focusClass = GetWndClass(focusHwnd);
+            // Explicitly allow ONLY the Explorer/Desktop file list controls (blocks Edit, Search, Address bar, TreeView, etc.)
+            return focusClass == "DirectUIHWND"
+                || focusClass == "SysListView32"
+                || focusClass == "SHELLDLL_DefView"
+                || focusClass == "ShellTabWindowClass";
+        }
+
+        public static bool IsExplorerOrDesktopWindow(IntPtr hwnd, out bool isDesktop)
+        {
+            isDesktop = false;
+            if (hwnd == IntPtr.Zero) return false;
+            string cls = GetWndClass(hwnd);
+            if (cls == "CabinetWClass" || cls == "ExploreWClass") return true;
+            if (cls == "Progman" || cls == "WorkerW")
+            {
+                if (cls == "WorkerW" && FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero)
+                    return false;
+                isDesktop = true;
+                return true;
+            }
+            return false;
+        }
+
+        private static IntPtr FindActiveExplorerTab(IntPtr explorerHwnd, IntPtr focusHwnd)
+        {
+            IntPtr tab = IntPtr.Zero;
+            IntPtr firstVisible = IntPtr.Zero;
+            while (true)
+            {
+                tab = FindWindowEx(explorerHwnd, tab, "ShellTabWindowClass", null);
+                if (tab == IntPtr.Zero) break;
+                if (focusHwnd != IntPtr.Zero && (tab == focusHwnd || IsChild(tab, focusHwnd)))
+                    return tab;
+                if (firstVisible == IntPtr.Zero && IsWindowVisible(tab))
+                    firstVisible = tab;
+            }
+            return firstVisible;
+        }
+
+        private static IntPtr TryGetShellBrowserHwnd(object shellWin)
+        {
+            try
+            {
+                var sp = shellWin as IServiceProviderCom;
+                if (sp == null) return IntPtr.Zero;
+                Guid sid = SID_STopLevelBrowser;
+                Guid iid = IID_IShellBrowser;
+                object browserObj;
+                if (sp.QueryService(ref sid, ref iid, out browserObj) == 0 && browserObj != null)
+                {
+                    try
+                    {
+                        var sb = browserObj as IShellBrowser;
+                        IntPtr hwnd;
+                        if (sb != null && sb.GetWindow(out hwnd) == 0)
+                            return hwnd;
+                    }
+                    finally
+                    {
+                        try { Marshal.ReleaseComObject(browserObj); } catch { }
+                    }
+                }
+            }
+            catch { }
+            return IntPtr.Zero;
+        }
+
+        private static string ExtractSelectedPathFromDispatch(object webBrowser)
+        {
+            if (webBrowser == null) return null;
+            object doc = null;
+            object selItems = null;
+            try
+            {
+                doc = webBrowser.GetType().InvokeMember("Document", BindingFlags.GetProperty, null, webBrowser, null);
+                if (doc == null) return null;
+
+                selItems = doc.GetType().InvokeMember("SelectedItems", BindingFlags.InvokeMethod, null, doc, null);
+                if (selItems == null) return null;
+
+                int count = Convert.ToInt32(selItems.GetType().InvokeMember("Count", BindingFlags.GetProperty, null, selItems, null));
+                if (count <= 0) return null;
+
+                // Prefer FocusedItem if present and selected, else Item(0)
+                if (count > 1)
+                {
+                    object focused = null;
+                    try
+                    {
+                        focused = doc.GetType().InvokeMember("FocusedItem", BindingFlags.GetProperty, null, doc, null);
+                        if (focused != null)
+                        {
+                            var fp = Convert.ToString(focused.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, focused, null));
+                            if (!string.IsNullOrWhiteSpace(fp) && File.Exists(fp))
+                                return fp;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        if (focused != null) try { Marshal.ReleaseComObject(focused); } catch { }
+                    }
+                }
+
+                object first = null;
+                try
+                {
+                    first = selItems.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, selItems, new object[] { 0 });
+                    if (first != null)
+                    {
+                        var path = Convert.ToString(first.GetType().InvokeMember("Path", BindingFlags.GetProperty, null, first, null));
+                        if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                            return path;
+                    }
+                }
+                finally
+                {
+                    if (first != null) try { Marshal.ReleaseComObject(first); } catch { }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (selItems != null) try { Marshal.ReleaseComObject(selItems); } catch { }
+                if (doc != null) try { Marshal.ReleaseComObject(doc); } catch { }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Must be called on an STA thread (UI thread). Resolves selected file in Windows 10/11 Explorer (active tab) or Desktop.
+        /// </summary>
+        public static string TryGetSelectedFile(IntPtr fgHwnd, IntPtr focusHwnd, bool isDesktop)
+        {
+            object shellWindowsObj = null;
+            try
+            {
+                var t = Type.GetTypeFromCLSID(CLSID_ShellWindows);
+                if (t == null) return null;
+                shellWindowsObj = Activator.CreateInstance(t);
+                var shellWindows = shellWindowsObj as IShellWindows;
+                if (shellWindows == null) return null;
+
+                if (isDesktop)
+                {
+                    object empty1 = null;
+                    object empty2 = null;
+                    int deskHwnd;
+                    object deskDisp = shellWindows.FindWindowSW(ref empty1, ref empty2, SWC_DESKTOP, out deskHwnd, SWFO_NEEDDISPATCH);
+                    if (deskDisp != null)
+                    {
+                        try { return ExtractSelectedPathFromDispatch(deskDisp); }
+                        finally { try { Marshal.ReleaseComObject(deskDisp); } catch { } }
+                    }
+                    return null;
+                }
+
+                IntPtr activeTab = FindActiveExplorerTab(fgHwnd, focusHwnd);
+                int total = shellWindows.Count;
+                string fallbackPath = null;
+
+                for (int i = 0; i < total; i++)
+                {
+                    object win = null;
+                    try
+                    {
+                        win = shellWindows.Item(i);
+                        if (win == null) continue;
+                        long hwndVal = Convert.ToInt64(win.GetType().InvokeMember("HWND", BindingFlags.GetProperty, null, win, null));
+                        if (new IntPtr(hwndVal) != fgHwnd) continue;
+
+                        if (activeTab != IntPtr.Zero)
+                        {
+                            IntPtr tabHwnd = TryGetShellBrowserHwnd(win);
+                            if (tabHwnd != IntPtr.Zero && tabHwnd != activeTab)
+                                continue;
+                            if (tabHwnd == activeTab)
+                                return ExtractSelectedPathFromDispatch(win);
+                        }
+
+                        if (fallbackPath == null)
+                            fallbackPath = ExtractSelectedPathFromDispatch(win);
+                    }
+                    catch { }
+                    finally
+                    {
+                        if (win != null) try { Marshal.ReleaseComObject(win); } catch { }
+                    }
+                }
+                return fallbackPath;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (shellWindowsObj != null) try { Marshal.ReleaseComObject(shellWindowsObj); } catch { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Per-pixel alpha layered HUD window drawn with GDI+ directly over libmpv's full-bleed video surface.
+    /// Zero flicker, zero WebView2 overhead, native rounded monochrome controls & real-time audio FFT visualizer.
+    /// </summary>
+    internal sealed class QuickLookHudForm : Form
+    {
+        private const int WS_EX_LAYERED = 0x00080000;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int ULW_ALPHA = 0x02;
+        private const byte AC_SRC_OVER = 0x00;
+        private const byte AC_SRC_ALPHA = 0x01;
+        private const int WM_NCHITTEST = 0x0084;
+        private const int HTCLIENT = 1;
+        private const int HTLEFT = 10;
+        private const int HTRIGHT = 11;
+        private const int HTTOP = 12;
+        private const int HTTOPLEFT = 13;
+        private const int HTTOPRIGHT = 14;
+        private const int HTBOTTOM = 15;
+        private const int HTBOTTOMLEFT = 16;
+        private const int HTBOTTOMRIGHT = 17;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SIZE { public int cx, cy; }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        private struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UpdateLayeredWindow(
+            IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
+            IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        public QuickLookHudForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            DoubleBuffered = false;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOOLWINDOW;
+                return cp;
+            }
+        }
+
+        public void PresentBitmap(Bitmap bmp, int screenX, int screenY)
+        {
+            if (IsDisposed || !IsHandleCreated || bmp == null) return;
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            IntPtr memDc = CreateCompatibleDC(screenDc);
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr oldBmp = IntPtr.Zero;
+            try
+            {
+                hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
+                oldBmp = SelectObject(memDc, hBitmap);
+                var sz = new SIZE { cx = bmp.Width, cy = bmp.Height };
+                var src = new POINT { X = 0, Y = 0 };
+                var dst = new POINT { X = screenX, Y = screenY };
+                var blend = new BLENDFUNCTION
+                {
+                    BlendOp = AC_SRC_OVER,
+                    BlendFlags = 0,
+                    SourceConstantAlpha = 255,
+                    AlphaFormat = AC_SRC_ALPHA
+                };
+                UpdateLayeredWindow(Handle, screenDc, ref dst, ref sz, memDc, ref src, 0, ref blend, ULW_ALPHA);
+            }
+            catch { }
+            finally
+            {
+                if (oldBmp != IntPtr.Zero) SelectObject(memDc, oldBmp);
+                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Instant QuickLook floating preview window: pure WinForms + libmpv + per-pixel alpha monochrome HUD.
+    /// Zero WebView2 overhead, auto-fits video aspect ratio, compact FFT card for audio, instant dismiss on Space/Esc.
+    /// </summary>
+    internal sealed class QuickLookPreviewForm : Form, IMessageFilter
+    {
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWA_BORDER_COLOR = 34;
+        private const int DWMWCP_ROUND = 2;
+        private const int WM_ERASEBKGND = 0x0014;
+        private const int WM_WINDOWPOSCHANGED = 0x0047;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_SYSKEYDOWN = 0x0104;
+        private const int WM_NCLBUTTONDOWN = 0x00A1;
+        private const int HTCAPTION = 2;
+        private const int HTCLIENT = 1;
+        private const int HTLEFT = 10;
+        private const int HTRIGHT = 11;
+        private const int HTTOP = 12;
+        private const int HTTOPLEFT = 13;
+        private const int HTTOPRIGHT = 14;
+        private const int HTBOTTOM = 15;
+        private const int HTBOTTOMLEFT = 16;
+        private const int HTBOTTOMRIGHT = 17;
+        private const int SW_SHOW = 5;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool ClientToScreen(IntPtr hWnd, ref Point lpPoint);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll")]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+
+        public int LastDismissTick { get; private set; }
+
+        private static void ForceForeground(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                uint pid;
+                uint fgTid = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out pid) : 0;
+                uint curTid = GetCurrentThreadId();
+                bool attached = false;
+                if (fgTid != 0 && fgTid != curTid)
+                    attached = AttachThreadInput(curTid, fgTid, true);
+                try
+                {
+                    BringWindowToTop(hwnd);
+                    SetForegroundWindow(hwnd);
+                }
+                finally
+                {
+                    if (attached) AttachThreadInput(curTid, fgTid, false);
+                }
+            }
+            catch
+            {
+                try { SetForegroundWindow(hwnd); } catch { }
+            }
+        }
+
+        private sealed class NoFlickerPanel : Panel
+        {
+            public NoFlickerPanel()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+                BackColor = Color.FromArgb(0x14, 0x14, 0x14);
+            }
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var cp = base.CreateParams;
+                    cp.Style |= 0x02000000;
+                    return cp;
+                }
+            }
+            protected override void OnPaint(PaintEventArgs e) { }
+        }
+
+        private readonly string _appDir;
+        private readonly string _exePath;
+        private PlayerSettings _settings;
+        private readonly MpvEngine _mpv = new MpvEngine();
+        private readonly AudioSpectrumEngine _spectrum = new AudioSpectrumEngine();
+        private bool _mpvReady = false;
+        private bool _spectrumActive = false;
+        private bool _closing = false;
+
+        private readonly NoFlickerPanel _videoPanel;
+        private QuickLookHudForm _hud;
+
+        private IntPtr _sourceExplorerHwnd = IntPtr.Zero;
+        private bool _sourceIsDesktop = false;
+        private string _currentPath = "";
+        private readonly List<string> _folderMedia = new List<string>();
+        private int _folderIndex = -1;
+        private bool _isAudioMode = false;
+        private bool _sizedForCurrent = false;
+        private int _lastVideoW = 0, _lastVideoH = 0;
+
+        // HUD animation & interaction state
+        private float _hudAlpha = 1.0f;
+        private int _lastActivityTick = 0;
+        private Point _hoverPt = new Point(-100, -100);
+        private string _hoverBtn = "";
+        private bool _draggingSeek = false;
+        private bool _draggingVol = false;
+        private bool _panningVideo = false;
+        private bool _movingWindow = false;
+        private Point _dragStartScreen = Point.Empty;
+        private Point _winStartPos = Point.Empty;
+        private Point _lastPanPt = Point.Empty;
+        private bool _didDrag = false;
+        private double _hoverSeekSec = -1;
+        private int _hoverSeekX = 0;
+        private string _osdText = "";
+        private int _osdUntilTick = 0;
+
+        // Real-time audio FFT state (28 bands)
+        private readonly float[] _tgtBands = new float[32];
+        private readonly float[] _dispBands = new float[32];
+        private float _tgtRms = 0f, _dispRms = 0f;
+        private int _lastSpecTick = 0;
+
+        // Interactive HUD hit rects (recomputed on paint)
+        private Rectangle _rcTopBar, _rcBottomBar, _rcSeekTrack, _rcSeekHit, _rcVolTrack, _rcVolHit;
+        private Rectangle _rcBtnClose, _rcBtnOpen, _rcBtnPlay, _rcBtnPrev, _rcBtnNext, _rcBtnMute, _rcBtnSpeed, _rcBtnRot;
+
+        private readonly Timer _renderTimer = new Timer { Interval = 33 };
+        private readonly Timer _explorerPollTimer = new Timer { Interval = 260 };
+        private int _lastRenderHash = 0;
+        private bool _forceRepaint = true;
+
+        private readonly Font _fontTitle = new Font("Segoe UI Semibold", 9.5f);
+        private readonly Font _fontAudioTitle = new Font("Segoe UI Semibold", 11.5f);
+        private readonly Font _fontSub = new Font("Segoe UI", 8.5f);
+        private readonly Font _fontMono = new Font("Consolas", 8.5f);
+        private readonly Font _fontMonoBold = new Font("Consolas", 8.5f, FontStyle.Bold);
+        private readonly Font _fontOsd = new Font("Segoe UI Semibold", 10f);
+
+        public bool IsPreviewVisible { get { return !IsDisposed && Visible; } }
+
+        public QuickLookPreviewForm(string appDir)
+        {
+            _appDir = appDir;
+            _exePath = Path.Combine(appDir, "YaytsePlayer.exe");
+            _settings = SettingsStore.Load();
+
+            Text = "ЯйцеПлеер — Быстрый просмотр";
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(0x14, 0x14, 0x14);
+            Size = new Size(760, 440);
+            MinimumSize = new Size(380, 200);
+            KeyPreview = true;
+
+            var icoPath = Path.Combine(_appDir, "assets", "icon.ico");
+            if (File.Exists(icoPath)) { try { Icon = new Icon(icoPath); } catch { } }
+
+            _videoPanel = new NoFlickerPanel { Dock = DockStyle.Fill };
+            Controls.Add(_videoPanel);
+
+            _spectrum.SpectrumReady += OnSpectrumReady;
+            _renderTimer.Tick += delegate { RenderTick(); };
+            _explorerPollTimer.Tick += delegate { PollExplorerSelection(); };
+
+            Application.AddMessageFilter(this);
+        }
+
+        public void ReloadSettings()
+        {
+            _settings = SettingsStore.Load();
+            if (_mpvReady)
+            {
+                _mpv.SetPitchCorrection(_settings.pitchCorrection);
+                _mpv.SetHwDec(_settings.hwdec);
+            }
+            _forceRepaint = true;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |= 0x02000000; // WS_CLIPCHILDREN
+                cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW (clean QuickLook popup, not cluttering Alt-Tab/Taskbar)
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyDwmWindowStyle();
+        }
+
+        private void ApplyDwmWindowStyle()
+        {
+            try
+            {
+                int round = DWMWCP_ROUND;
+                DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+                int borderColor = 0x002E2E2E; // COLORREF BGR #2E2E2E subtle crisp dark border on Win11
+                DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+            }
+            catch { }
+        }
+
+        private void EnsureInitialized()
+        {
+            if (!IsHandleCreated) CreateHandle();
+            if (!_mpvReady)
+            {
+                _mpv.StateChanged += delegate { _forceRepaint = true; };
+                _mpv.FileLoaded += OnMpvFileLoaded;
+                _mpv.VideoReconfig += OnMpvVideoReconfig;
+                _mpv.EndFile += OnMpvEndFile;
+                _mpv.Initialize(_videoPanel.Handle, _settings);
+                _mpv.SetProperty("background-color", "#141414");
+                _mpv.SetProperty("osd-level", "0"); // We draw our own crisp monochrome HUD/OSD!
+                _mpvReady = true;
+            }
+            if (_hud == null || _hud.IsDisposed)
+            {
+                _hud = new QuickLookHudForm { Owner = this, TopMost = true };
+                _hud.MouseMove += Hud_MouseMove;
+                _hud.MouseDown += Hud_MouseDown;
+                _hud.MouseUp += Hud_MouseUp;
+                _hud.MouseDoubleClick += Hud_MouseDoubleClick;
+                _hud.MouseLeave += Hud_MouseLeave;
+                _hud.MouseWheel += Hud_MouseWheel;
+                _hud.FormClosing += delegate(object s, FormClosingEventArgs ev)
+                {
+                    if (!_closing && ev.CloseReason == CloseReason.UserClosing)
+                    {
+                        ev.Cancel = true;
+                        DismissPreview(true);
+                    }
+                };
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!_closing && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                DismissPreview(true);
+                return;
+            }
+            base.OnFormClosing(e);
+        }
+
+        private int CalcResizeHitTest(int x, int y)
+        {
+            if (_isAudioMode) return HTCLIENT;
+            const int g = 7;
+            bool left = x < g, right = x >= ClientSize.Width - g;
+            bool top = y < g, bottom = y >= ClientSize.Height - g;
+            if (top && left) return HTTOPLEFT;
+            if (top && right) return HTTOPRIGHT;
+            if (bottom && left) return HTBOTTOMLEFT;
+            if (bottom && right) return HTBOTTOMRIGHT;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+            if (top) return HTTOP;
+            if (bottom) return HTBOTTOM;
+            return HTCLIENT;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_ERASEBKGND)
+            {
+                m.Result = (IntPtr)1;
+                return;
+            }
+            base.WndProc(ref m);
+            if (m.Msg == WM_WINDOWPOSCHANGED && Visible && !_closing)
+            {
+                _forceRepaint = true;
+                SyncHudGeometry(true);
+            }
+        }
+
+        public void ShowPreview(string filePath, IntPtr sourceExplorerHwnd, bool sourceIsDesktop)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+            EnsureInitialized();
+
+            _sourceExplorerHwnd = sourceExplorerHwnd;
+            _sourceIsDesktop = sourceIsDesktop;
+            _settings = SettingsStore.Load();
+
+            BuildFolderSiblingList(filePath);
+            LoadPreviewFile(filePath, true);
+
+            if (!Visible)
+            {
+                Show();
+                ShowWindow(Handle, SW_SHOW);
+            }
+            if (_hud != null && !_hud.IsDisposed && !_hud.Visible)
+            {
+                _hud.Show(this);
+            }
+
+            TopMost = true;
+            if (_hud != null && !_hud.IsDisposed) _hud.TopMost = true;
+            ForceForeground(_hud != null && _hud.IsHandleCreated ? _hud.Handle : Handle);
+
+            _hudAlpha = 1.0f;
+            _lastActivityTick = Environment.TickCount;
+            _forceRepaint = true;
+            SyncHudGeometry(true);
+
+            _renderTimer.Start();
+            if (_sourceExplorerHwnd != IntPtr.Zero) _explorerPollTimer.Start();
+            else _explorerPollTimer.Stop();
+        }
+
+        private void BuildFolderSiblingList(string filePath)
+        {
+            _folderMedia.Clear();
+            _folderIndex = -1;
+            try
+            {
+                string dir = Path.GetDirectoryName(filePath);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    var items = Directory.GetFiles(dir)
+                        .Where(QuickLookControl.IsSupportedMedia)
+                        .OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase)
+                        .ToList();
+                    _folderMedia.AddRange(items);
+                    _folderIndex = _folderMedia.FindIndex(f => string.Equals(f, filePath, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            catch { }
+            if (_folderIndex < 0)
+            {
+                _folderMedia.Clear();
+                _folderMedia.Add(filePath);
+                _folderIndex = 0;
+            }
+        }
+
+        private void LoadPreviewFile(string filePath, bool repositionOnActiveScreen)
+        {
+            _currentPath = filePath;
+            _sizedForCurrent = false;
+            _lastVideoW = 0;
+            _lastVideoH = 0;
+            _isAudioMode = QuickLookControl.IsAudioOnlyExt(filePath);
+
+            _mpv.SetVolume(_settings.volume, false);
+            _mpv.SetSpeed(1.0, false);
+            _mpv.ResetTransform(false);
+
+            if (_isAudioMode)
+            {
+                _videoPanel.Visible = false;
+                SizeAndCenter(464, 224, repositionOnActiveScreen);
+                StartSpectrum();
+            }
+            else
+            {
+                StopSpectrum();
+                _videoPanel.Visible = true;
+                if (!Visible || Size.Height < 280)
+                    SizeAndCenter(780, 460, repositionOnActiveScreen);
+            }
+
+            _mpv.LoadFile(filePath, 0);
+            _hudAlpha = 1.0f;
+            _lastActivityTick = Environment.TickCount;
+            _forceRepaint = true;
+            SyncHudGeometry(true);
+        }
+
+        private void SizeAndCenter(int w, int h, bool recenter)
+        {
+            var screen = Screen.FromPoint(Cursor.Position);
+            if (_sourceExplorerHwnd != IntPtr.Zero && IsWindow(_sourceExplorerHwnd))
+            {
+                try { screen = Screen.FromHandle(_sourceExplorerHwnd); } catch { }
+            }
+            var wa = screen.WorkingArea;
+            int maxW = (int)(wa.Width * 0.74);
+            int maxH = (int)(wa.Height * 0.78);
+            w = Math.Max(MinimumSize.Width, Math.Min(maxW, w));
+            h = Math.Max(MinimumSize.Height, Math.Min(maxH, h));
+
+            int x, y;
+            if (recenter || !Visible)
+            {
+                x = wa.Left + (wa.Width - w) / 2;
+                y = wa.Top + (wa.Height - h) / 2;
+            }
+            else
+            {
+                int cx = Left + Width / 2;
+                int cy = Top + Height / 2;
+                x = Math.Max(wa.Left + 12, Math.Min(wa.Right - w - 12, cx - w / 2));
+                y = Math.Max(wa.Top + 12, Math.Min(wa.Bottom - h - 12, cy - h / 2));
+            }
+            Bounds = new Rectangle(x, y, w, h);
+            SyncHudGeometry(true);
+        }
+
+        private void FitWindowToVideo(int vw, int vh)
+        {
+            if (vw <= 0 || vh <= 0 || _isAudioMode) return;
+            if (_sizedForCurrent && vw == _lastVideoW && vh == _lastVideoH) return;
+            _sizedForCurrent = true;
+            _lastVideoW = vw;
+            _lastVideoH = vh;
+
+            var screen = Screen.FromControl(this);
+            var wa = screen.WorkingArea;
+            double maxW = wa.Width * 0.72;
+            double maxH = wa.Height * 0.78;
+            double aspect = (double)vw / vh;
+
+            double tw = Math.Min(Math.Max(vw, 560), maxW);
+            double th = tw / aspect;
+            if (th > maxH)
+            {
+                th = maxH;
+                tw = th * aspect;
+            }
+            if (tw < 420)
+            {
+                tw = 420;
+                th = Math.Min(maxH, tw / aspect);
+            }
+            if (th < 260)
+            {
+                th = 260;
+                tw = Math.Min(maxW, th * aspect);
+            }
+            SizeAndCenter((int)Math.Round(tw), (int)Math.Round(th), false);
+        }
+
+        public void DismissPreview(bool restoreExplorerFocus)
+        {
+            if (!Visible) return;
+            _renderTimer.Stop();
+            _explorerPollTimer.Stop();
+            StopSpectrum();
+            _draggingSeek = false;
+            _draggingVol = false;
+            _panningVideo = false;
+            _movingWindow = false;
+
+            // Immediately release the file handle in libmpv so user can rename/move/delete file in Explorer!
+            if (_mpvReady)
+            {
+                try { _mpv.Stop(); } catch { }
+            }
+
+            if (_hud != null && !_hud.IsDisposed) _hud.Hide();
+            Hide();
+
+            if (restoreExplorerFocus && _sourceExplorerHwnd != IntPtr.Zero && IsWindow(_sourceExplorerHwnd))
+            {
+                try { ForceForeground(_sourceExplorerHwnd); } catch { }
+            }
+            LastDismissTick = Environment.TickCount;
+            _currentPath = "";
+        }
+
+        public void OpenInFullPlayer()
+        {
+            if (string.IsNullOrEmpty(_currentPath) || !File.Exists(_currentPath)) return;
+            string file = _currentPath;
+            double pos = _mpvReady && !_mpv.IsIdle ? _mpv.TimePos : 0;
+            DismissPreview(false);
+
+            try
+            {
+                var argList = new List<string>();
+                if (pos > 1.5)
+                    argList.Add("--seek=" + pos.ToString("0.##", CultureInfo.InvariantCulture));
+                argList.Add("\"" + file + "\"");
+
+                Process.Start(new ProcessStartInfo(_exePath, string.Join(" ", argList))
+                {
+                    WorkingDirectory = _appDir,
+                    UseShellExecute = false
+                });
+            }
+            catch { }
+        }
+
+        private void StepFolderFile(int delta)
+        {
+            if (_folderMedia.Count <= 1) return;
+            int next = (_folderIndex + delta + _folderMedia.Count) % _folderMedia.Count;
+            if (next == _folderIndex) return;
+            _folderIndex = next;
+            if (File.Exists(_folderMedia[_folderIndex]))
+                LoadPreviewFile(_folderMedia[_folderIndex], false);
+        }
+
+        private void PollExplorerSelection()
+        {
+            if (!Visible || _closing || _sourceExplorerHwnd == IntPtr.Zero) return;
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                // Only auto-switch when user actively interacts with Explorer/Desktop while preview is open
+                if (fg != _sourceExplorerHwnd) return;
+                bool isDesk;
+                if (!ExplorerSelection.IsExplorerOrDesktopWindow(fg, out isDesk)) return;
+
+                var path = ExplorerSelection.TryGetSelectedFile(fg, IntPtr.Zero, isDesk);
+                if (!string.IsNullOrEmpty(path)
+                    && !string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase)
+                    && QuickLookControl.IsSupportedMedia(path))
+                {
+                    BuildFolderSiblingList(path);
+                    LoadPreviewFile(path, false);
+                }
+            }
+            catch { }
+        }
+
+        private void StartSpectrum()
+        {
+            if (_spectrumActive) return;
+            _spectrumActive = true;
+            try { _spectrum.Start(); } catch { }
+        }
+
+        private void StopSpectrum()
+        {
+            if (!_spectrumActive) return;
+            _spectrumActive = false;
+            try { _spectrum.Stop(); } catch { }
+        }
+
+        private void OnSpectrumReady(int[] bands, int rms)
+        {
+            if (!_spectrumActive || IsDisposed) return;
+            try
+            {
+                int n = Math.Min(32, bands.Length);
+                for (int i = 0; i < n; i++) _tgtBands[i] = Math.Max(0f, Math.Min(1f, bands[i] / 100f));
+                _tgtRms = Math.Max(0f, Math.Min(1f, rms / 100f));
+                _lastSpecTick = Environment.TickCount;
+            }
+            catch { }
+        }
+
+        private void OnMpvFileLoaded()
+        {
+            if (IsDisposed || !Visible) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (IsDisposed || !Visible) return;
+                    var snap = _mpv.GetSnapshot();
+                    if (!snap.hasVideo && snap.hasAudio && !_isAudioMode)
+                    {
+                        _isAudioMode = true;
+                        _videoPanel.Visible = false;
+                        SizeAndCenter(464, 224, false);
+                        StartSpectrum();
+                    }
+                    else if (snap.hasVideo)
+                    {
+                        if (_isAudioMode)
+                        {
+                            _isAudioMode = false;
+                            StopSpectrum();
+                            _videoPanel.Visible = true;
+                        }
+                        if (snap.videoWidth > 0 && snap.videoHeight > 0)
+                            FitWindowToVideo(snap.videoWidth, snap.videoHeight);
+                    }
+                    _forceRepaint = true;
+                });
+            }
+            catch { }
+        }
+
+        private void OnMpvVideoReconfig()
+        {
+            if (IsDisposed || !Visible) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (IsDisposed || !Visible) return;
+                    var snap = _mpv.GetSnapshot();
+                    if (snap.hasVideo && snap.videoWidth > 0 && snap.videoHeight > 0)
+                        FitWindowToVideo(snap.videoWidth, snap.videoHeight);
+                    _forceRepaint = true;
+                });
+            }
+            catch { }
+        }
+
+        private void OnMpvEndFile(int reason)
+        {
+            // Loop cleanly in QuickLook so short clips/GIFs keep looping smoothly!
+            if (IsDisposed || !Visible || reason != 0) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (IsDisposed || !Visible || !_mpvReady) return;
+                    _mpv.SeekAbsolute(0);
+                    _mpv.SetPaused(false);
+                });
+            }
+            catch { }
+        }
+
+        private void ShowOsd(string text)
+        {
+            _osdText = text;
+            _osdUntilTick = Environment.TickCount + 1300;
+            _forceRepaint = true;
+        }
+
+        private void WakeHud()
+        {
+            _lastActivityTick = Environment.TickCount;
+            if (_hudAlpha < 0.99f)
+            {
+                _hudAlpha = 1.0f;
+                _forceRepaint = true;
+            }
+        }
+
+        // ============== Keyboard Handling inside QuickLook ==============
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (!Visible || _closing) return false;
+            if (m.Msg != WM_KEYDOWN && m.Msg != WM_SYSKEYDOWN) return false;
+
+            bool isOurs = m.HWnd == Handle || IsChild(Handle, m.HWnd);
+            if (!isOurs && _hud != null && _hud.IsHandleCreated)
+                isOurs = m.HWnd == _hud.Handle || IsChild(_hud.Handle, m.HWnd);
+            if (!isOurs) return false;
+
+            Keys key = (Keys)(int)m.WParam & Keys.KeyCode;
+            Keys mods = ModifierKeys;
+            bool shift = (mods & Keys.Shift) != 0;
+
+            switch (key)
+            {
+                case Keys.Space:
+                case Keys.Escape:
+                    DismissPreview(true);
+                    return true;
+                case Keys.Enter:
+                    OpenInFullPlayer();
+                    return true;
+                case Keys.K:
+                case Keys.P:
+                    if (_mpvReady && !_mpv.IsIdle) { _mpv.TogglePause(); WakeHud(); _forceRepaint = true; }
+                    return true;
+                case Keys.Left:
+                    if (_mpvReady && !_mpv.IsIdle)
+                    {
+                        if (shift) { _mpv.FrameStep(false); ShowOsd("−1 кадр"); }
+                        else { _mpv.SeekRelative(-5); WakeHud(); }
+                        _forceRepaint = true;
+                    }
+                    return true;
+                case Keys.Right:
+                    if (_mpvReady && !_mpv.IsIdle)
+                    {
+                        if (shift) { _mpv.FrameStep(true); ShowOsd("+1 кадр"); }
+                        else { _mpv.SeekRelative(5); WakeHud(); }
+                        _forceRepaint = true;
+                    }
+                    return true;
+                case Keys.Up:
+                    if (_mpvReady)
+                    {
+                        _mpv.SetVolume(_mpv.CurrentVolume + 5, false);
+                        _settings.volume = _mpv.CurrentVolume;
+                        ShowOsd("Громкость: " + Math.Round(_mpv.CurrentVolume) + "%");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.Down:
+                    if (_mpvReady)
+                    {
+                        _mpv.SetVolume(_mpv.CurrentVolume - 5, false);
+                        _settings.volume = _mpv.CurrentVolume;
+                        ShowOsd("Громкость: " + Math.Round(_mpv.CurrentVolume) + "%");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.M:
+                    if (_mpvReady)
+                    {
+                        _mpv.ToggleMute();
+                        ShowOsd(_mpv.IsMuted ? "Звук выкл." : "Звук вкл.");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.Z:
+                    if (_mpvReady)
+                    {
+                        var sp = _mpv.AdjustSpeed(-_settings.speedStep);
+                        ShowOsd("Скорость: " + FormatSpeed(sp));
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.C:
+                    if (_mpvReady)
+                    {
+                        var sp = _mpv.AdjustSpeed(_settings.speedStep);
+                        ShowOsd("Скорость: " + FormatSpeed(sp));
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.X:
+                    if (_mpvReady)
+                    {
+                        _mpv.SetSpeed(1.0, false);
+                        ShowOsd("Скорость: 1,0×");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.R:
+                    if (_mpvReady && !_isAudioMode)
+                    {
+                        _mpv.RotateBy(shift ? -90 : 90);
+                        ShowOsd("Поворот: " + _mpv.Rotation + "°");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.H:
+                    if (_mpvReady && !_isAudioMode)
+                    {
+                        _mpv.ToggleFlipH();
+                        ShowOsd(_mpv.FlipH ? "Отражено по гориз." : "Отражение сброшено");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.V:
+                    if (_mpvReady && !_isAudioMode)
+                    {
+                        _mpv.ToggleFlipV();
+                        ShowOsd(_mpv.FlipV ? "Отражено по верт." : "Отражение сброшено");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.D0:
+                    if (_mpvReady && !_isAudioMode && Math.Abs(_mpv.CurrentZoom) > 0.01)
+                    {
+                        _mpv.ResetZoom(false);
+                        ShowOsd("Зум: 100%");
+                        WakeHud();
+                    }
+                    return true;
+                case Keys.PageUp:
+                    StepFolderFile(-1);
+                    return true;
+                case Keys.PageDown:
+                    StepFolderFile(1);
+                    return true;
+            }
+            return false;
+        }
+
+        // ============== Mouse Interaction on HUD ==============
+
+        private string HitButton(Point pt)
+        {
+            if (_rcBtnClose.Contains(pt)) return "close";
+            if (_rcBtnOpen.Contains(pt)) return "open";
+            if (_rcBtnPlay.Contains(pt)) return "play";
+            if (!_rcBtnPrev.IsEmpty && _rcBtnPrev.Contains(pt)) return "prev";
+            if (!_rcBtnNext.IsEmpty && _rcBtnNext.Contains(pt)) return "next";
+            if (_rcBtnMute.Contains(pt)) return "mute";
+            if (_rcBtnSpeed.Contains(pt)) return "speed";
+            if (!_rcBtnRot.IsEmpty && _rcBtnRot.Contains(pt)) return "rot";
+            return "";
+        }
+
+        private void Hud_MouseMove(object sender, MouseEventArgs e)
+        {
+            WakeHud();
+            _hoverPt = e.Location;
+
+            if (_movingWindow)
+            {
+                var cur = Cursor.Position;
+                if (Math.Abs(cur.X - _dragStartScreen.X) > 3 || Math.Abs(cur.Y - _dragStartScreen.Y) > 3)
+                    _didDrag = true;
+                Location = new Point(_winStartPos.X + (cur.X - _dragStartScreen.X), _winStartPos.Y + (cur.Y - _dragStartScreen.Y));
+                return;
+            }
+            if (_panningVideo && _mpvReady)
+            {
+                int dx = e.X - _lastPanPt.X;
+                int dy = e.Y - _lastPanPt.Y;
+                if (Math.Abs(dx) > 2 || Math.Abs(dy) > 2) _didDrag = true;
+                _lastPanPt = e.Location;
+                double scale = Math.Pow(2.0, _mpv.CurrentZoom);
+                double normX = dx / Math.Max(1.0, ClientSize.Width * scale);
+                double normY = dy / Math.Max(1.0, ClientSize.Height * scale);
+                _mpv.AdjustPan(normX, normY);
+                return;
+            }
+            if (_draggingSeek && _mpvReady && _rcSeekTrack.Width > 4)
+            {
+                SeekFromX(e.X);
+                return;
+            }
+            if (_draggingVol && _mpvReady && _rcVolTrack.Width > 4)
+            {
+                VolumeFromX(e.X);
+                return;
+            }
+
+            string hb = HitButton(e.Location);
+            bool onSeek = _rcSeekHit.Contains(e.Location);
+            bool onVol = _rcVolHit.Contains(e.Location);
+            if (onSeek && _mpvReady && _mpv.Duration > 0 && _rcSeekTrack.Width > 4)
+            {
+                double frac = Math.Max(0, Math.Min(1, (double)(e.X - _rcSeekTrack.X) / _rcSeekTrack.Width));
+                _hoverSeekSec = frac * _mpv.Duration;
+                _hoverSeekX = Math.Max(_rcSeekTrack.X, Math.Min(_rcSeekTrack.Right, e.X));
+                _forceRepaint = true;
+            }
+            else if (_hoverSeekSec >= 0)
+            {
+                _hoverSeekSec = -1;
+                _forceRepaint = true;
+            }
+
+            if (hb != _hoverBtn)
+            {
+                _hoverBtn = hb;
+                _forceRepaint = true;
+            }
+
+            if (_hud != null && !_hud.IsDisposed)
+            {
+                int ht = CalcResizeHitTest(e.X, e.Y);
+                if (ht == HTLEFT || ht == HTRIGHT) _hud.Cursor = Cursors.SizeWE;
+                else if (ht == HTTOP || ht == HTBOTTOM) _hud.Cursor = Cursors.SizeNS;
+                else if (ht == HTTOPLEFT || ht == HTBOTTOMRIGHT) _hud.Cursor = Cursors.SizeNWSE;
+                else if (ht == HTTOPRIGHT || ht == HTBOTTOMLEFT) _hud.Cursor = Cursors.SizeNESW;
+                else _hud.Cursor = (!string.IsNullOrEmpty(hb) || onSeek || onVol) ? Cursors.Hand : Cursors.Default;
+            }
+        }
+
+        private void Hud_MouseDown(object sender, MouseEventArgs e)
+        {
+            WakeHud();
+            if (e.Button == MouseButtons.Middle && _mpvReady && !_isAudioMode)
+            {
+                _mpv.ResetZoom(false);
+                ShowOsd("Зум: 100%");
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+
+            int ht = CalcResizeHitTest(e.X, e.Y);
+            if (ht != HTCLIENT)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)ht, IntPtr.Zero);
+                return;
+            }
+
+            _didDrag = false;
+
+            if (_rcSeekHit.Contains(e.Location) && _mpvReady && _mpv.Duration > 0)
+            {
+                _draggingSeek = true;
+                SeekFromX(e.Location.X);
+                return;
+            }
+            if (_rcVolHit.Contains(e.Location) && _mpvReady)
+            {
+                _draggingVol = true;
+                VolumeFromX(e.Location.X);
+                return;
+            }
+
+            string hb = HitButton(e.Location);
+            if (!string.IsNullOrEmpty(hb))
+            {
+                ExecuteHudButton(hb);
+                return;
+            }
+
+            // Dragging top bar or audio surface moves window; dragging zoomed video pans; dragging normal video moves window
+            if (!_isAudioMode && _mpvReady && Math.Abs(_mpv.CurrentZoom) > 0.01 && !_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
+            {
+                _panningVideo = true;
+                _lastPanPt = e.Location;
+            }
+            else if (!_rcBottomBar.Contains(e.Location))
+            {
+                _movingWindow = true;
+                _dragStartScreen = Cursor.Position;
+                _winStartPos = Location;
+            }
+        }
+
+        private void Hud_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            bool wasDrag = _didDrag;
+            bool wasMove = _movingWindow;
+            bool wasPan = _panningVideo;
+            _draggingSeek = false;
+            _draggingVol = false;
+            _movingWindow = false;
+            _panningVideo = false;
+            _didDrag = false;
+
+            // Simple click on video or audio disc toggles play/pause!
+            if (!wasDrag && (wasMove || wasPan) && !_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
+            {
+                if (_mpvReady && !_mpv.IsIdle)
+                {
+                    _mpv.TogglePause();
+                    _forceRepaint = true;
+                }
+            }
+        }
+
+        private void Hud_MouseDoubleClick(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (!_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
+            {
+                OpenInFullPlayer();
+            }
+        }
+
+        private void Hud_MouseLeave(object sender, EventArgs e)
+        {
+            _hoverBtn = "";
+            _hoverSeekSec = -1;
+            _forceRepaint = true;
+        }
+
+        private void Hud_MouseWheel(object sender, MouseEventArgs e)
+        {
+            if (!_mpvReady) return;
+            WakeHud();
+            if (_isAudioMode || _rcBottomBar.Contains(e.Location))
+            {
+                _mpv.SetVolume(_mpv.CurrentVolume + (e.Delta > 0 ? 5 : -5), false);
+                _settings.volume = _mpv.CurrentVolume;
+                ShowOsd("Громкость: " + Math.Round(_mpv.CurrentVolume) + "%");
+            }
+            else
+            {
+                _mpv.AdjustZoom(e.Delta > 0 ? 0.14 : -0.14);
+                int pct = (int)Math.Round(Math.Pow(2.0, _mpv.CurrentZoom) * 100);
+                ShowOsd("Зум: " + pct + "%");
+            }
+        }
+
+        private void SeekFromX(int x)
+        {
+            if (!_mpvReady || _mpv.Duration <= 0 || _rcSeekTrack.Width <= 4) return;
+            double frac = Math.Max(0, Math.Min(1, (double)(x - _rcSeekTrack.X) / _rcSeekTrack.Width));
+            double sec = frac * _mpv.Duration;
+            _hoverSeekSec = sec;
+            _hoverSeekX = Math.Max(_rcSeekTrack.X, Math.Min(_rcSeekTrack.Right, x));
+            _mpv.SeekAbsolute(sec);
+            _forceRepaint = true;
+        }
+
+        private void VolumeFromX(int x)
+        {
+            if (!_mpvReady || _rcVolTrack.Width <= 4) return;
+            double frac = Math.Max(0, Math.Min(1, (double)(x - _rcVolTrack.X) / _rcVolTrack.Width));
+            double vol = Math.Round(frac * 100.0);
+            _mpv.SetVolume(vol, false);
+            _settings.volume = vol;
+            _forceRepaint = true;
+        }
+
+        private void ExecuteHudButton(string id)
+        {
+            switch (id)
+            {
+                case "close":
+                    DismissPreview(true);
+                    break;
+                case "open":
+                    OpenInFullPlayer();
+                    break;
+                case "play":
+                    if (_mpvReady && !_mpv.IsIdle) _mpv.TogglePause();
+                    break;
+                case "prev":
+                    StepFolderFile(-1);
+                    break;
+                case "next":
+                    StepFolderFile(1);
+                    break;
+                case "mute":
+                    if (_mpvReady) _mpv.ToggleMute();
+                    break;
+                case "speed":
+                    if (_mpvReady)
+                    {
+                        double[] presets = { 1.0, 1.5, 2.0, 0.5 };
+                        double cur = _mpv.CurrentSpeed;
+                        int idx = 0;
+                        for (int i = 0; i < presets.Length; i++)
+                            if (Math.Abs(cur - presets[i]) < 0.05) { idx = (i + 1) % presets.Length; break; }
+                        _mpv.SetSpeed(presets[idx], false);
+                        ShowOsd("Скорость: " + FormatSpeed(presets[idx]));
+                    }
+                    break;
+                case "rot":
+                    if (_mpvReady && !_isAudioMode)
+                    {
+                        _mpv.RotateBy(90);
+                        ShowOsd("Поворот: " + _mpv.Rotation + "°");
+                    }
+                    break;
+            }
+            _forceRepaint = true;
+        }
+
+        // ============== HUD Painting (GDI+ Monochrome Rounded Glass) ==============
+
+        private void RenderTick()
+        {
+            if (!Visible || _closing || _hud == null || _hud.IsDisposed) return;
+
+            int now = Environment.TickCount;
+            bool keepHudVisible = _isAudioMode || _draggingSeek || _draggingVol || (_mpvReady && _mpv.IsPaused)
+                || _rcTopBar.Contains(_hoverPt) || _rcBottomBar.Contains(_hoverPt);
+
+            float targetAlpha = (keepHudVisible || unchecked(now - _lastActivityTick) < 2500) ? 1.0f : 0.0f;
+            if (Math.Abs(_hudAlpha - targetAlpha) > 0.01f)
+            {
+                _hudAlpha += (targetAlpha - _hudAlpha) * 0.28f;
+                if (Math.Abs(_hudAlpha - targetAlpha) < 0.02f) _hudAlpha = targetAlpha;
+                _forceRepaint = true;
+            }
+
+            if (_isAudioMode)
+            {
+                bool stale = unchecked(now - _lastSpecTick) > 260 || (_mpvReady && _mpv.IsPaused);
+                for (int i = 0; i < 32; i++)
+                {
+                    float tgt = stale ? 0f : _tgtBands[i];
+                    _dispBands[i] += (tgt - _dispBands[i]) * (tgt > _dispBands[i] ? 0.44f : 0.22f);
+                }
+                float rmsTgt = stale ? 0f : _tgtRms;
+                _dispRms += (rmsTgt - _dispRms) * 0.3f;
+                _forceRepaint = true;
+            }
+
+            bool osdActive = !string.IsNullOrEmpty(_osdText) && unchecked(now - _osdUntilTick) < 0;
+            if (!osdActive && !string.IsNullOrEmpty(_osdText))
+            {
+                _osdText = "";
+                _forceRepaint = true;
+            }
+
+            var snap = _mpvReady ? _mpv.GetSnapshot() : new MpvStateSnapshot();
+            int hash = ComputeRenderHash(snap, osdActive);
+            if (_forceRepaint || hash != _lastRenderHash)
+            {
+                _lastRenderHash = hash;
+                _forceRepaint = false;
+                SyncHudGeometry(false, snap, osdActive);
+            }
+        }
+
+        private int ComputeRenderHash(MpvStateSnapshot s, bool osdActive)
+        {
+            unchecked
+            {
+                int h = 17;
+                h = h * 31 + ClientSize.Width;
+                h = h * 31 + ClientSize.Height;
+                h = h * 31 + (int)Math.Round(_hudAlpha * 50);
+                h = h * 31 + (s.paused ? 1 : 0);
+                h = h * 31 + (int)(s.timePos * 4);
+                h = h * 31 + (int)(s.duration * 2);
+                h = h * 31 + (int)Math.Round(s.volume);
+                h = h * 31 + (s.muted ? 1 : 0);
+                h = h * 31 + (int)Math.Round(s.speed * 100);
+                h = h * 31 + s.rotate;
+                h = h * 31 + (_hoverBtn != null ? _hoverBtn.GetHashCode() : 0);
+                h = h * 31 + (_hoverSeekSec >= 0 ? _hoverSeekX : -1);
+                h = h * 31 + (osdActive ? _osdText.GetHashCode() : 0);
+                return h;
+            }
+        }
+
+        private void SyncHudGeometry(bool forceRepaint, MpvStateSnapshot snap = null, bool osdActive = false)
+        {
+            if (_hud == null || _hud.IsDisposed || !IsHandleCreated) return;
+            int w = Math.Max(1, ClientSize.Width);
+            int h = Math.Max(1, ClientSize.Height);
+            var pt = Point.Empty;
+            ClientToScreen(Handle, ref pt);
+
+            if (snap == null) snap = _mpvReady ? _mpv.GetSnapshot() : new MpvStateSnapshot();
+            if (!osdActive && !string.IsNullOrEmpty(_osdText))
+                osdActive = unchecked(Environment.TickCount - _osdUntilTick) < 0;
+
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+
+                if (_isAudioMode)
+                    DrawAudioCard(g, w, h, snap, osdActive);
+                else
+                    DrawVideoHud(g, w, h, snap, osdActive);
+
+                _hud.PresentBitmap(bmp, pt.X, pt.Y);
+            }
+        }
+
+        private void DrawVideoHud(Graphics g, int w, int h, MpvStateSnapshot s, bool osdActive)
+        {
+            // Invisible alpha=1 hit-catcher over video so clicks, drag, wheel zoom & resize edges work seamlessly!
+            using (var hitBr = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
+                g.FillRectangle(hitBr, 0, 0, w, h);
+
+            int a = (int)Math.Round(_hudAlpha * 255);
+            if (a > 4)
+            {
+                // Top floating rounded monochrome header bar
+                _rcTopBar = new Rectangle(10, 10, w - 20, 34);
+                DrawGlassPill(g, _rcTopBar, 12, a);
+                DrawTopBarContents(g, _rcTopBar, s, a, false);
+
+                // Bottom floating rounded monochrome dock bar
+                int dockH = 58;
+                _rcBottomBar = new Rectangle(10, h - dockH - 10, w - 20, dockH);
+                DrawGlassPill(g, _rcBottomBar, 16, a);
+                DrawBottomControls(g, _rcBottomBar, s, a, true);
+            }
+            else
+            {
+                _rcTopBar = Rectangle.Empty;
+                _rcBottomBar = Rectangle.Empty;
+                _rcSeekHit = Rectangle.Empty;
+                _rcVolHit = Rectangle.Empty;
+                _rcBtnClose = _rcBtnOpen = _rcBtnPlay = _rcBtnPrev = _rcBtnNext = _rcBtnMute = _rcBtnSpeed = _rcBtnRot = Rectangle.Empty;
+            }
+
+            if (osdActive && !string.IsNullOrEmpty(_osdText))
+                DrawOsdPill(g, w, 54, _osdText);
+        }
+
+        private void DrawAudioCard(Graphics g, int w, int h, MpvStateSnapshot s, bool osdActive)
+        {
+            // Full opaque sleek rounded dark monochrome audio stage
+            using (var bgBr = new SolidBrush(Color.FromArgb(255, 20, 20, 20)))
+                g.FillRectangle(bgBr, 0, 0, w, h);
+
+            _rcTopBar = new Rectangle(8, 6, w - 16, 30);
+            DrawTopBarContents(g, _rcTopBar, s, 255, true);
+
+            // Centered Fried-Egg-with-Note Disc + Track Info + Live 28-Band FFT Bars
+            int discSz = 60;
+            int discX = 24;
+            int discY = 46;
+            float ringScale = 1.0f + _dispRms * 0.16f;
+            int ringSz = (int)Math.Round(discSz * ringScale);
+            int ringX = discX + (discSz - ringSz) / 2;
+            int ringY = discY + (discSz - ringSz) / 2;
+            int ringAlpha = Math.Min(180, 28 + (int)(_dispRms * 150));
+            using (var rp = new Pen(Color.FromArgb(ringAlpha, 235, 235, 235), 1.4f))
+                g.DrawEllipse(rp, ringX, ringY, ringSz, ringSz);
+
+            using (var dBr = new SolidBrush(Color.FromArgb(255, 34, 34, 34)))
+            using (var dPen = new Pen(Color.FromArgb(40, 255, 255, 255), 1f))
+            {
+                g.FillEllipse(dBr, discX, discY, discSz, discSz);
+                g.DrawEllipse(dPen, discX, discY, discSz, discSz);
+            }
+            DrawFriedEggLogo(g, new RectangleF(discX + 11, discY + 11, 38, 38), true, 255);
+
+            // Track title & audio meta
+            string trackName = !string.IsNullOrEmpty(s.title) ? s.title : Path.GetFileName(_currentPath);
+            var infoParts = new List<string>();
+            if (!string.IsNullOrEmpty(s.audioCodec)) infoParts.Add(s.audioCodec.ToUpperInvariant());
+            else if (!string.IsNullOrEmpty(s.fileFormat)) infoParts.Add(s.fileFormat.ToUpperInvariant());
+            if (s.sampleRate > 0) infoParts.Add((s.sampleRate / 1000.0).ToString("0.#", CultureInfo.InvariantCulture) + " kHz");
+            if (s.channels > 0) infoParts.Add(s.channels == 1 ? "Mono" : (s.channels == 2 ? "Stereo" : s.channels + " ch"));
+            string subLine = infoParts.Count > 0 ? string.Join(" · ", infoParts) : "Аудио";
+
+            int tx = discX + discSz + 16;
+            int tw = Math.Max(80, w - tx - 20);
+            using (var titleBr = new SolidBrush(Color.FromArgb(245, 242, 242, 242)))
+            using (var subBr = new SolidBrush(Color.FromArgb(180, 175, 175, 175)))
+            using (var sf = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                g.DrawString(trackName, _fontAudioTitle, titleBr, new RectangleF(tx, discY + 3, tw, 22), sf);
+                g.DrawString(subLine, _fontSub, subBr, new RectangleF(tx, discY + 25, tw, 18), sf);
+            }
+
+            // 28-band real-time FFT spectrum right beneath track meta
+            int vizX = tx;
+            int vizY = discY + 46;
+            int vizW = tw;
+            int vizH = 34;
+            int barCount = 28;
+            float bw = Math.Max(3f, Math.Min(5f, (vizW / (float)barCount) * 0.48f));
+            float gap = (vizW - barCount * bw) / (barCount - 1);
+            for (int i = 0; i < barCount; i++)
+            {
+                float v = Math.Max(0f, Math.Min(1f, _dispBands[i]));
+                float bh = Math.Max(3.5f, v * (vizH - 2));
+                float bx = vizX + i * (bw + gap);
+                float by = vizY + (vizH - bh) * 0.5f;
+                int ba = (int)Math.Round((0.24f + v * 0.74f) * 255);
+                using (var br = new SolidBrush(Color.FromArgb(ba, 225, 225, 225)))
+                using (var gp = RoundedRect(new RectangleF(bx, by, bw, bh), bw * 0.5f))
+                    g.FillPath(br, gp);
+            }
+
+            // Bottom dock bar
+            int dockH = 58;
+            _rcBottomBar = new Rectangle(10, h - dockH - 10, w - 20, dockH);
+            DrawGlassPill(g, _rcBottomBar, 14, 255);
+            DrawBottomControls(g, _rcBottomBar, s, 255, false);
+
+            if (osdActive && !string.IsNullOrEmpty(_osdText))
+                DrawOsdPill(g, w, 40, _osdText);
+        }
+
+        private void DrawTopBarContents(Graphics g, Rectangle bar, MpvStateSnapshot s, int alpha, bool isAudioCard)
+        {
+            float af = alpha / 255f;
+            int btnSz = 26;
+            int by = bar.Y + (bar.Height - btnSz) / 2;
+
+            _rcBtnClose = new Rectangle(bar.Right - btnSz - 4, by, btnSz, btnSz);
+            _rcBtnOpen = new Rectangle(_rcBtnClose.Left - btnSz - 4, by, btnSz, btnSz);
+
+            DrawIconButton(g, _rcBtnClose, _hoverBtn == "close", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+            {
+                using (var p = new Pen(fg, 1.55f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    int m = 8;
+                    gg.DrawLine(p, rc.Left + m, rc.Top + m, rc.Right - m, rc.Bottom - m);
+                    gg.DrawLine(p, rc.Right - m, rc.Top + m, rc.Left + m, rc.Bottom - m);
+                }
+            });
+
+            DrawIconButton(g, _rcBtnOpen, _hoverBtn == "open", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+            {
+                // Open in full ЯйцеПлеер icon (↗ out of rounded box)
+                using (var p = new Pen(fg, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                    gg.DrawLines(p, new[] { new Point(cx - 1, cy - 5), new Point(cx - 5, cy - 5), new Point(cx - 5, cy + 5), new Point(cx + 5, cy + 5), new Point(cx + 5, cy + 1) });
+                    gg.DrawLine(p, cx - 1, cy + 1, cx + 5, cy - 5);
+                    gg.DrawLines(p, new[] { new Point(cx + 1, cy - 5), new Point(cx + 5, cy - 5), new Point(cx + 5, cy - 1) });
+                }
+            });
+
+            int leftX = bar.X + 8;
+            if (!isAudioCard)
+            {
+                DrawFriedEggLogo(g, new RectangleF(leftX, bar.Y + (bar.Height - 16) / 2f, 16, 16), false, alpha);
+                leftX += 22;
+            }
+            else
+            {
+                DrawFriedEggLogo(g, new RectangleF(leftX, bar.Y + (bar.Height - 15) / 2f, 15, 15), true, alpha);
+                leftX += 20;
+            }
+
+            // Optional metadata pill badge (resolution / format / folder index)
+            var metaParts = new List<string>();
+            if (!isAudioCard && s.videoWidth > 0 && s.videoHeight > 0)
+                metaParts.Add(s.videoWidth + "×" + s.videoHeight);
+            if (_folderMedia.Count > 1 && _folderIndex >= 0)
+                metaParts.Add((_folderIndex + 1) + "/" + _folderMedia.Count);
+            string badge = string.Join(" · ", metaParts);
+
+            int rightLimit = _rcBtnOpen.Left - 8;
+            if (!string.IsNullOrEmpty(badge) && bar.Width > 360)
+            {
+                var bsz = g.MeasureString(badge, _fontMono);
+                int bw = (int)Math.Ceiling(bsz.Width) + 12;
+                int bx = rightLimit - bw;
+                if (bx > leftX + 90)
+                {
+                    var brc = new Rectangle(bx, bar.Y + (bar.Height - 20) / 2, bw, 20);
+                    using (var gp = RoundedRect(brc, 10))
+                    using (var br = new SolidBrush(Color.FromArgb((int)(34 * af), 255, 255, 255)))
+                        g.FillPath(br, gp);
+                    using (var tb = new SolidBrush(Color.FromArgb((int)(195 * af), 210, 210, 210)))
+                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        g.DrawString(badge, _fontMono, tb, brc, sf);
+                    rightLimit = bx - 8;
+                }
+            }
+
+            string titleText = isAudioCard
+                ? (_settings.lang == "en" ? "Quick Preview · Enter — open in YaytsePlayer" : "Быстрый просмотр · Enter — открыть в ЯйцеПлеере")
+                : Path.GetFileName(_currentPath);
+            using (var tb = new SolidBrush(Color.FromArgb((int)((isAudioCard ? 165 : 235) * af), 235, 235, 235)))
+            using (var sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                g.DrawString(titleText, isAudioCard ? _fontSub : _fontTitle, tb, new RectangleF(leftX, bar.Y, Math.Max(40, rightLimit - leftX), bar.Height), sf);
+            }
+        }
+
+        private void DrawBottomControls(Graphics g, Rectangle bar, MpvStateSnapshot s, int alpha, bool showRotate)
+        {
+            float af = alpha / 255f;
+
+            // Row 1: Monochrome Thin Seekbar
+            int timeW = 46;
+            int seekY = bar.Y + 12;
+            int trackX = bar.X + 12 + timeW + 6;
+            int trackW = Math.Max(40, bar.Width - 24 - (timeW + 6) * 2);
+            bool seekHot = _draggingSeek || _hoverSeekSec >= 0;
+            int trackH = seekHot ? 5 : 3;
+
+            _rcSeekTrack = new Rectangle(trackX, seekY - trackH / 2, trackW, trackH);
+            _rcSeekHit = new Rectangle(trackX - 4, bar.Y + 2, trackW + 8, 20);
+
+            using (var tb = new SolidBrush(Color.FromArgb((int)(185 * af), 195, 195, 195)))
+            using (var sfL = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
+            using (var sfR = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
+            {
+                g.DrawString(FormatTime(s.timePos), _fontMono, tb, new RectangleF(bar.X + 12, bar.Y + 3, timeW, 18), sfL);
+                g.DrawString(FormatTime(s.duration), _fontMono, tb, new RectangleF(bar.Right - 12 - timeW, bar.Y + 3, timeW, 18), sfR);
+            }
+
+            using (var gp = RoundedRect(_rcSeekTrack, trackH / 2f))
+            using (var br = new SolidBrush(Color.FromArgb((int)(56 * af), 255, 255, 255)))
+                g.FillPath(br, gp);
+
+            double pct = s.duration > 0 ? Math.Max(0, Math.Min(1, s.timePos / s.duration)) : 0;
+            int fillW = (int)Math.Round(trackW * pct);
+            if (fillW > 0)
+            {
+                var frc = new Rectangle(trackX, seekY - trackH / 2, Math.Max(trackH, fillW), trackH);
+                using (var gp = RoundedRect(frc, trackH / 2f))
+                using (var br = new SolidBrush(Color.FromArgb((int)((seekHot ? 245 : 210) * af), 232, 232, 232)))
+                    g.FillPath(br, gp);
+            }
+            if (seekHot)
+            {
+                int thumbR = 5;
+                int tx = trackX + fillW;
+                using (var br = new SolidBrush(Color.FromArgb(alpha, 245, 245, 245)))
+                    g.FillEllipse(br, tx - thumbR, seekY - thumbR, thumbR * 2, thumbR * 2);
+
+                // Floating hover time tooltip above seekbar!
+                if (_hoverSeekSec >= 0)
+                {
+                    string tip = FormatTime(_hoverSeekSec);
+                    var tsz = g.MeasureString(tip, _fontMonoBold);
+                    int tw = (int)Math.Ceiling(tsz.Width) + 12;
+                    int th = 20;
+                    int tipX = Math.Max(bar.X + 4, Math.Min(bar.Right - tw - 4, _hoverSeekX - tw / 2));
+                    int tipY = bar.Y - th - 6;
+                    var tipRc = new Rectangle(tipX, tipY, tw, th);
+                    using (var gp = RoundedRect(tipRc, 7))
+                    using (var bg = new SolidBrush(Color.FromArgb((int)(235 * af), 22, 22, 22)))
+                    using (var pen = new Pen(Color.FromArgb((int)(46 * af), 255, 255, 255), 1f))
+                    {
+                        g.FillPath(bg, gp);
+                        g.DrawPath(pen, gp);
+                    }
+                    using (var tb = new SolidBrush(Color.FromArgb(alpha, 244, 244, 244)))
+                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                        g.DrawString(tip, _fontMonoBold, tb, tipRc, sf);
+                }
+            }
+
+            // Row 2: Transport (center), Volume (left), Speed + Rotate (right)
+            int rowY = bar.Y + 25;
+            int btnSz = 26;
+            int midX = bar.X + bar.Width / 2;
+
+            // Center: Prev | Play/Pause | Next
+            _rcBtnPlay = new Rectangle(midX - btnSz / 2, rowY, btnSz, btnSz);
+            if (_folderMedia.Count > 1)
+            {
+                _rcBtnPrev = new Rectangle(_rcBtnPlay.Left - btnSz - 4, rowY, btnSz, btnSz);
+                _rcBtnNext = new Rectangle(_rcBtnPlay.Right + 4, rowY, btnSz, btnSz);
+            }
+            else
+            {
+                _rcBtnPrev = Rectangle.Empty;
+                _rcBtnNext = Rectangle.Empty;
+            }
+
+            DrawIconButton(g, _rcBtnPlay, _hoverBtn == "play", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+            {
+                using (var br = new SolidBrush(fg))
+                {
+                    int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                    if (s.paused)
+                    {
+                        gg.FillPolygon(br, new[] { new PointF(cx - 4, cy - 6.5f), new PointF(cx + 6.5f, cy), new PointF(cx - 4, cy + 6.5f) });
+                    }
+                    else
+                    {
+                        gg.FillRectangle(br, cx - 5, cy - 6, 3.2f, 12);
+                        gg.FillRectangle(br, cx + 1.8f, cy - 6, 3.2f, 12);
+                    }
+                }
+            });
+
+            if (!_rcBtnPrev.IsEmpty)
+            {
+                DrawIconButton(g, _rcBtnPrev, _hoverBtn == "prev", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+                {
+                    using (var br = new SolidBrush(fg))
+                    {
+                        int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                        gg.FillRectangle(br, cx - 5.5f, cy - 4.5f, 1.8f, 9);
+                        gg.FillPolygon(br, new[] { new PointF(cx + 5, cy - 4.5f), new PointF(cx - 2.5f, cy), new PointF(cx + 5, cy + 4.5f) });
+                    }
+                });
+                DrawIconButton(g, _rcBtnNext, _hoverBtn == "next", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+                {
+                    using (var br = new SolidBrush(fg))
+                    {
+                        int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                        gg.FillRectangle(br, cx + 3.7f, cy - 4.5f, 1.8f, 9);
+                        gg.FillPolygon(br, new[] { new PointF(cx - 5, cy - 4.5f), new PointF(cx + 2.5f, cy), new PointF(cx - 5, cy + 4.5f) });
+                    }
+                });
+            }
+
+            // Left: Mute + slim volume bar
+            _rcBtnMute = new Rectangle(bar.X + 10, rowY, btnSz, btnSz);
+            DrawIconButton(g, _rcBtnMute, _hoverBtn == "mute", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+            {
+                int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                using (var br = new SolidBrush(fg))
+                {
+                    gg.FillPolygon(br, new[]
+                    {
+                        new PointF(cx - 6, cy - 2.2f), new PointF(cx - 3, cy - 2.2f),
+                        new PointF(cx + 1, cy - 5.5f), new PointF(cx + 1, cy + 5.5f),
+                        new PointF(cx - 3, cy + 2.2f), new PointF(cx - 6, cy + 2.2f)
+                    });
+                }
+                using (var p = new Pen(fg, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    if (s.muted || s.volume <= 0.5)
+                    {
+                        gg.DrawLine(p, cx + 3, cy - 2.5f, cx + 7, cy + 2.5f);
+                        gg.DrawLine(p, cx + 7, cy - 2.5f, cx + 3, cy + 2.5f);
+                    }
+                    else
+                    {
+                        gg.DrawArc(p, cx + 1.5f, cy - 3.5f, 4.5f, 7f, -55, 110);
+                        if (s.volume > 45)
+                            gg.DrawArc(p, cx + 3f, cy - 5.5f, 6.5f, 11f, -55, 110);
+                    }
+                }
+            });
+
+            int volW = Math.Min(64, Math.Max(34, (midX - btnSz * 2) - (_rcBtnMute.Right + 16)));
+            if (volW >= 34)
+            {
+                int vx = _rcBtnMute.Right + 4;
+                int vy = rowY + btnSz / 2;
+                _rcVolTrack = new Rectangle(vx, vy - 2, volW, 4);
+                _rcVolHit = new Rectangle(vx - 3, rowY + 3, volW + 6, btnSz - 6);
+                using (var gp = RoundedRect(_rcVolTrack, 2))
+                using (var br = new SolidBrush(Color.FromArgb((int)(54 * af), 255, 255, 255)))
+                    g.FillPath(br, gp);
+
+                double vfrac = s.muted ? 0 : Math.Max(0, Math.Min(1, s.volume / 100.0));
+                int vfw = (int)Math.Round(volW * vfrac);
+                if (vfw > 0)
+                {
+                    using (var gp = RoundedRect(new Rectangle(vx, vy - 2, Math.Max(4, vfw), 4), 2))
+                    using (var br = new SolidBrush(Color.FromArgb((int)(215 * af), 232, 232, 232)))
+                        g.FillPath(br, gp);
+                }
+                using (var br = new SolidBrush(Color.FromArgb(alpha, 240, 240, 240)))
+                    g.FillEllipse(br, vx + vfw - 4, vy - 4, 8, 8);
+            }
+            else
+            {
+                _rcVolTrack = _rcVolHit = Rectangle.Empty;
+            }
+
+            // Right: Rotate + Speed pill
+            int rx = bar.Right - 10;
+            if (showRotate)
+            {
+                _rcBtnRot = new Rectangle(rx - btnSz, rowY, btnSz, btnSz);
+                rx = _rcBtnRot.Left - 5;
+                DrawIconButton(g, _rcBtnRot, _hoverBtn == "rot" || s.rotate != 0, alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+                {
+                    int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                    using (var p = new Pen(fg, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        gg.DrawArc(p, cx - 5, cy - 5, 10, 10, -45, 275);
+                        gg.DrawLines(p, new[] { new Point(cx + 5, cy - 5), new Point(cx + 5, cy - 1), new Point(cx + 1, cy - 1) });
+                    }
+                });
+            }
+            else
+            {
+                _rcBtnRot = Rectangle.Empty;
+            }
+
+            string spText = FormatSpeed(s.speed);
+            int spW = 42;
+            _rcBtnSpeed = new Rectangle(rx - spW, rowY + 2, spW, btnSz - 4);
+            bool spActive = Math.Abs(s.speed - 1.0) > 0.02;
+            using (var gp = RoundedRect(_rcBtnSpeed, 11))
+            using (var br = new SolidBrush(spActive
+                ? Color.FromArgb((int)(235 * af), 236, 236, 236)
+                : Color.FromArgb((int)((_hoverBtn == "speed" ? 54 : 26) * af), 255, 255, 255)))
+            {
+                g.FillPath(br, gp);
+            }
+            using (var tb = new SolidBrush(spActive ? Color.FromArgb(alpha, 22, 22, 22) : Color.FromArgb((int)(225 * af), 232, 232, 232)))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(spText, _fontMonoBold, tb, _rcBtnSpeed, sf);
+        }
+
+        private void DrawGlassPill(Graphics g, Rectangle rc, int radius, int alpha)
+        {
+            float af = alpha / 255f;
+            using (var gp = RoundedRect(rc, radius))
+            using (var bg = new SolidBrush(Color.FromArgb((int)(222 * af), 20, 20, 20)))
+            using (var pen = new Pen(Color.FromArgb((int)(34 * af), 255, 255, 255), 1f))
+            {
+                g.FillPath(bg, gp);
+                g.DrawPath(pen, gp);
+            }
+        }
+
+        private void DrawIconButton(Graphics g, Rectangle rc, bool active, int alpha, Action<Graphics, Rectangle, Color> drawIcon)
+        {
+            float af = alpha / 255f;
+            if (active)
+            {
+                using (var br = new SolidBrush(Color.FromArgb((int)(46 * af), 255, 255, 255)))
+                    g.FillEllipse(br, rc);
+            }
+            var fg = Color.FromArgb((int)((active ? 255 : 215) * af), 240, 240, 240);
+            drawIcon(g, rc, fg);
+        }
+
+        private void DrawOsdPill(Graphics g, int w, int y, string text)
+        {
+            var sz = g.MeasureString(text, _fontOsd);
+            int pw = (int)Math.Ceiling(sz.Width) + 24;
+            int ph = 28;
+            var rc = new Rectangle((w - pw) / 2, y, pw, ph);
+            using (var gp = RoundedRect(rc, 10))
+            using (var bg = new SolidBrush(Color.FromArgb(228, 20, 20, 20)))
+            using (var pen = new Pen(Color.FromArgb(44, 255, 255, 255), 1f))
+            {
+                g.FillPath(bg, gp);
+                g.DrawPath(pen, gp);
+            }
+            using (var tb = new SolidBrush(Color.FromArgb(245, 242, 242, 242)))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(text, _fontOsd, tb, rc, sf);
+        }
+
+        private static void DrawFriedEggLogo(Graphics g, RectangleF r, bool audioNote, int alpha)
+        {
+            var st = g.Save();
+            g.TranslateTransform(r.X, r.Y);
+            g.ScaleTransform(r.Width / 128f, r.Height / 128f);
+
+            using (var egg = new GraphicsPath())
+            {
+                egg.AddBezier(55.5f, 12f, 77.5f, 9f, 96.5f, 21f, 106.5f, 37f);
+                egg.AddBezier(106.5f, 37f, 116.5f, 52f, 121.5f, 70f, 113.5f, 87f);
+                egg.AddBezier(113.5f, 87f, 105.5f, 103f, 86.5f, 110f, 69.5f, 115f);
+                egg.AddBezier(69.5f, 115f, 51.5f, 120f, 31.5f, 116f, 19.5f, 101f);
+                egg.AddBezier(19.5f, 101f, 8.5f, 87f, 9.5f, 64f, 17.5f, 46f);
+                egg.AddBezier(17.5f, 46f, 25.5f, 28f, 36.5f, 15f, 55.5f, 12f);
+                egg.CloseFigure();
+                using (var br = new SolidBrush(Color.FromArgb(alpha, 242, 242, 240)))
+                    g.FillPath(br, egg);
+            }
+
+            using (var darkBr = new SolidBrush(Color.FromArgb(alpha, 24, 24, 24)))
+            {
+                if (audioNote)
+                {
+                    using (var stem = new GraphicsPath())
+                    {
+                        stem.AddPolygon(new[]
+                        {
+                            new PointF(50.2f, 80.2f), new PointF(50.2f, 47.5f),
+                            new PointF(83.8f, 41.8f), new PointF(83.8f, 75.2f),
+                            new PointF(77.2f, 75.2f), new PointF(77.2f, 50.8f),
+                            new PointF(56.8f, 54.2f), new PointF(56.8f, 80.2f)
+                        });
+                        g.FillPath(darkBr, stem);
+                    }
+                    var s1 = g.Save();
+                    g.TranslateTransform(47.6f, 81.7f); g.RotateTransform(-16f);
+                    g.FillEllipse(darkBr, -9.4f, -7.3f, 18.8f, 14.6f);
+                    g.Restore(s1);
+                    var s2 = g.Save();
+                    g.TranslateTransform(74.6f, 76.5f); g.RotateTransform(-16f);
+                    g.FillEllipse(darkBr, -9.4f, -7.3f, 18.8f, 14.6f);
+                    g.Restore(s2);
+                }
+                else
+                {
+                    using (var pen = new Pen(Color.FromArgb(alpha, 24, 24, 24), 10f) { LineJoin = LineJoin.Round })
+                    {
+                        var pts = new[] { new PointF(53f, 46f), new PointF(82f, 64f), new PointF(53f, 82f) };
+                        g.FillPolygon(darkBr, pts);
+                        g.DrawPolygon(pen, pts);
+                    }
+                }
+            }
+            g.Restore(st);
+        }
+
+        private static GraphicsPath RoundedRect(RectangleF r, float radius)
+        {
+            var path = new GraphicsPath();
+            float d = Math.Min(radius * 2f, Math.Min(r.Width, r.Height));
+            if (d <= 0.5f) { path.AddRectangle(r); return path; }
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private static string FormatTime(double sec)
+        {
+            if (double.IsNaN(sec) || double.IsInfinity(sec) || sec < 0) sec = 0;
+            int total = (int)Math.Floor(sec);
+            int h = total / 3600;
+            int m = (total % 3600) / 60;
+            int s = total % 60;
+            return h > 0 ? string.Format("{0}:{1:D2}:{2:D2}", h, m, s) : string.Format("{0:D2}:{1:D2}", m, s);
+        }
+
+        private static string FormatSpeed(double sp)
+        {
+            return sp.ToString("0.0#", CultureInfo.InvariantCulture).Replace('.', ',') + "×";
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _closing = true;
+                try { Application.RemoveMessageFilter(this); } catch { }
+                try { _renderTimer.Stop(); _renderTimer.Dispose(); } catch { }
+                try { _explorerPollTimer.Stop(); _explorerPollTimer.Dispose(); } catch { }
+                try { _spectrum.Dispose(); } catch { }
+                try { if (_mpvReady) _mpv.Dispose(); } catch { }
+                try { if (_hud != null && !_hud.IsDisposed) _hud.Close(); } catch { }
+                try { _fontTitle.Dispose(); _fontAudioTitle.Dispose(); _fontSub.Dispose(); _fontMono.Dispose(); _fontMonoBold.Dispose(); _fontOsd.Dispose(); } catch { }
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// Lightweight background tray daemon listening for Spacebar in Windows Explorer / Desktop.
+    /// Consumes ~14 MB RAM when idle, 0% CPU, zero WebView2 overhead.
+    /// </summary>
+    internal sealed class QuickLookDaemonContext : ApplicationContext
+    {
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_KEYUP = 0x0101;
+        private const int WM_SYSKEYUP = 0x0105;
+        private const int VK_SPACE = 0x20;
+        private const int VK_CONTROL = 0x11;
+        private const int VK_MENU = 0x12;
+        private const int VK_SHIFT = 0x10;
+        private const int VK_LWIN = 0x5B;
+        private const int VK_RWIN = 0x5C;
+
+        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        private readonly string _appDir;
+        private readonly string _exePath;
+        private readonly QuickLookPreviewForm _preview;
+        private readonly NotifyIcon _tray;
+        private readonly ToolStripMenuItem _miEnabled;
+        private readonly LowLevelKeyboardProc _hookProc;
+        private IntPtr _hookId = IntPtr.Zero;
+        private bool _enabled = true;
+        private bool _spaceHeld = false;
+        private int _lastTriggerTick = 0;
+        private volatile bool _pipeRunning = true;
+        private readonly bool _oneShot;
+
+        public QuickLookDaemonContext(string appDir, string initialPreviewFile, bool oneShot)
+        {
+            _appDir = appDir;
+            _exePath = Path.Combine(appDir, "YaytsePlayer.exe");
+            _oneShot = oneShot;
+
+            _preview = new QuickLookPreviewForm(appDir);
+            // Force HWND creation on the STA UI thread immediately so BeginInvoke from pipe & hook ALWAYS succeeds!
+            var ensureHandle = _preview.Handle;
+            if (ensureHandle == IntPtr.Zero) throw new InvalidOperationException("Failed to create QuickLook window handle.");
+            if (_oneShot)
+            {
+                _preview.VisibleChanged += delegate
+                {
+                    if (!_preview.Visible) ExitDaemon();
+                };
+            }
+
+            if (!_oneShot)
+            {
+                var menu = new ContextMenuStrip();
+                var hdr = new ToolStripMenuItem("ЯйцеПлеер · Пробел в Проводнике") { Enabled = false };
+                _miEnabled = new ToolStripMenuItem("Быстрый просмотр включён") { Checked = true, CheckOnClick = true };
+                _miEnabled.CheckedChanged += delegate { _enabled = _miEnabled.Checked; };
+
+                var miOpen = new ToolStripMenuItem("Открыть ЯйцеПлеер");
+                miOpen.Click += delegate
+                {
+                    try { Process.Start(new ProcessStartInfo(_exePath) { WorkingDirectory = _appDir, UseShellExecute = false }); } catch { }
+                };
+
+                var miExit = new ToolStripMenuItem("Выход");
+                miExit.Click += delegate { ExitDaemon(); };
+
+                menu.Items.Add(hdr);
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(_miEnabled);
+                menu.Items.Add(miOpen);
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(miExit);
+
+                Icon trayIco = SystemIcons.Application;
+                var icoPath = Path.Combine(_appDir, "assets", "icon.ico");
+                if (File.Exists(icoPath)) { try { trayIco = new Icon(icoPath); } catch { } }
+
+                _tray = new NotifyIcon
+                {
+                    Icon = trayIco,
+                    Text = "ЯйцеПлеер — Быстрый просмотр (Пробел)",
+                    ContextMenuStrip = menu,
+                    Visible = true
+                };
+                _tray.DoubleClick += delegate
+                {
+                    try { Process.Start(new ProcessStartInfo(_exePath) { WorkingDirectory = _appDir, UseShellExecute = false }); } catch { }
+                };
+
+                _hookProc = HookCallback;
+                using (var curProc = Process.GetCurrentProcess())
+                using (var curMod = curProc.MainModule)
+                {
+                    _hookId = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc, GetModuleHandle(curMod != null ? curMod.ModuleName : null), 0);
+                }
+
+                StartPipeServer();
+            }
+
+            if (!string.IsNullOrWhiteSpace(initialPreviewFile) && File.Exists(initialPreviewFile))
+            {
+                _preview.BeginInvoke((Action)delegate
+                {
+                    _preview.ShowPreview(initialPreviewFile, IntPtr.Zero, false);
+                });
+            }
+        }
+
+        private static bool AnyModifierPressed()
+        {
+            return (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0
+                || (GetAsyncKeyState(VK_MENU) & 0x8000) != 0
+                || (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0
+                || (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0
+                || (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+        }
+
+        private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _enabled)
+            {
+                int msg = wParam.ToInt32();
+                var kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+                if (kb.vkCode == VK_SPACE)
+                {
+                    if (msg == WM_KEYUP || msg == WM_SYSKEYUP)
+                    {
+                        _spaceHeld = false;
+                    }
+                    else if (msg == WM_KEYDOWN && !_spaceHeld && !AnyModifierPressed())
+                    {
+                        _spaceHeld = true;
+                        int now = Environment.TickCount;
+                        if (unchecked(now - _lastTriggerTick) > 160 && unchecked(now - _preview.LastDismissTick) > 220)
+                        {
+                            if (_preview.IsPreviewVisible)
+                            {
+                                // Preview is already open: if Explorer itself is focused and user hits Space -> close preview!
+                                IntPtr fg; IntPtr foc; bool desk;
+                                if (ExplorerSelection.IsFileListFocused(out fg, out foc, out desk))
+                                {
+                                    _lastTriggerTick = now;
+                                    try { _preview.BeginInvoke((Action)delegate { _preview.DismissPreview(true); }); } catch { }
+                                    return (IntPtr)1;
+                                }
+                            }
+                            else
+                            {
+                                IntPtr fg; IntPtr foc; bool desk;
+                                if (ExplorerSelection.IsFileListFocused(out fg, out foc, out desk))
+                                {
+                                    _lastTriggerTick = now;
+                                    IntPtr capFg = fg, capFoc = foc;
+                                    bool capDesk = desk;
+                                    // Async STA dispatch: NEVER block WH_KEYBOARD_LL with COM calls!
+                                    try
+                                    {
+                                        _preview.BeginInvoke((Action)delegate
+                                        {
+                                            OnSpaceInExplorer(capFg, capFoc, capDesk);
+                                        });
+                                    }
+                                    catch { }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return CallNextHookEx(_hookId, nCode, wParam, lParam);
+        }
+
+        private void OnSpaceInExplorer(IntPtr fgHwnd, IntPtr focusHwnd, bool isDesktop)
+        {
+            if (_preview.IsDisposed) return;
+            if (_preview.IsPreviewVisible)
+            {
+                _preview.DismissPreview(true);
+                return;
+            }
+            string path = ExplorerSelection.TryGetSelectedFile(fgHwnd, focusHwnd, isDesktop);
+            if (!string.IsNullOrEmpty(path) && QuickLookControl.IsSupportedMedia(path))
+            {
+                _preview.ShowPreview(path, fgHwnd, isDesktop);
+            }
+        }
+
+        private void StartPipeServer()
+        {
+            var t = new Thread((ThreadStart)delegate
+            {
+                while (_pipeRunning)
+                {
+                    try
+                    {
+                        using (var server = new NamedPipeServerStream(QuickLookControl.PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None))
+                        {
+                            server.WaitForConnection();
+                            if (!_pipeRunning) break;
+                            string cmd = "";
+                            using (var sr = new StreamReader(server, Encoding.UTF8))
+                                cmd = (sr.ReadLine() ?? "").Trim();
+
+                            if (cmd == "__QUIT__")
+                            {
+                                try { _preview.BeginInvoke((Action)delegate { ExitDaemon(); }); } catch (Exception ex) { Program.LogError("QL.PipeQuit", ex); }
+                                break;
+                            }
+                            else if (cmd == "__RELOAD_SETTINGS__")
+                            {
+                                try { _preview.BeginInvoke((Action)delegate { _preview.ReloadSettings(); }); } catch (Exception ex) { Program.LogError("QL.PipeReload", ex); }
+                            }
+                            else if (cmd.StartsWith("PREVIEW|", StringComparison.Ordinal))
+                            {
+                                var p = cmd.Substring("PREVIEW|".Length).Trim();
+                                if (!string.IsNullOrEmpty(p) && File.Exists(p))
+                                {
+                                    try { _preview.BeginInvoke((Action)delegate { _preview.ShowPreview(p, IntPtr.Zero, false); }); } catch (Exception ex) { Program.LogError("QL.PipePreview", ex); }
+                                }
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        if (!_pipeRunning) break;
+                        Thread.Sleep(250);
+                    }
+                }
+            })
+            { IsBackground = true, Name = "QuickLookPipe" };
+            t.Start();
+        }
+
+        private void ExitDaemon()
+        {
+            _pipeRunning = false;
+            try
+            {
+                using (var wake = new NamedPipeClientStream(".", QuickLookControl.PipeName, PipeDirection.Out))
+                    wake.Connect(40);
+            }
+            catch { }
+            if (_hookId != IntPtr.Zero)
+            {
+                try { UnhookWindowsHookEx(_hookId); } catch { }
+                _hookId = IntPtr.Zero;
+            }
+            if (_tray != null)
+            {
+                try { _tray.Visible = false; _tray.Dispose(); } catch { }
+            }
+            try { if (!_preview.IsDisposed) _preview.Dispose(); } catch { }
+            ExitThread();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_hookId != IntPtr.Zero)
+                {
+                    try { UnhookWindowsHookEx(_hookId); } catch { }
+                    _hookId = IntPtr.Zero;
+                }
+                if (_tray != null)
+                {
+                    try { _tray.Visible = false; _tray.Dispose(); } catch { }
+                }
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal static class QuickLookHost
+    {
+        public static void RunDaemon(string initialPreviewFile)
+        {
+            bool createdNew;
+            using (var mutex = new Mutex(true, QuickLookControl.MutexName, out createdNew))
+            {
+                if (!createdNew)
+                {
+                    if (!string.IsNullOrWhiteSpace(initialPreviewFile) && File.Exists(initialPreviewFile))
+                        QuickLookControl.SendCommand("PREVIEW|" + initialPreviewFile, 600);
+                    return;
+                }
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new QuickLookDaemonContext(AppDomain.CurrentDomain.BaseDirectory, initialPreviewFile, false));
+            }
+        }
+
+        public static void RunOneShotPreview(string filePath)
+        {
+            if (QuickLookControl.IsDaemonRunning() && File.Exists(filePath))
+            {
+                if (QuickLookControl.SendCommand("PREVIEW|" + filePath, 500))
+                    return;
+            }
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new QuickLookDaemonContext(AppDomain.CurrentDomain.BaseDirectory, filePath, true));
+        }
+    }
+}

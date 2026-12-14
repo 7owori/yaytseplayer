@@ -872,6 +872,12 @@ body.audioMode.singleItem #nextBtn{display:none!important}
       </button>
     </div>
     <div class="srow">
+      <button class="toggle" onclick="toggleBool('quickLook')">
+        <i class="sq" id="sqQuickLook"></i>
+        <span data-i18n="quickLook">Быстрый просмотр по Пробелу (QuickLook)</span>
+      </button>
+    </div>
+    <div class="srow">
       <button class="toggle" onclick="toggleBool('autoUpdate')">
         <i class="sq" id="sqAutoUpd"></i>
         <span data-i18n="autoUpdate">Проверять и ставить обновления</span>
@@ -886,7 +892,7 @@ body.audioMode.singleItem #nextBtn{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.5.0 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.6.0 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -906,6 +912,7 @@ body.audioMode.singleItem #nextBtn{display:none!important}
       <kbd>S</kbd><span data-i18n="kShot">Снимок кадра</span>
       <kbd>I</kbd><span data-i18n="kInfo">О файле и гистограмма</span>
       <kbd>F</kbd><span data-i18n="kFs">Полный экран</span>
+      <kbd>Space*</kbd><span data-i18n="kQuickLook">Предпросмотр файла в Проводнике</span>
     </div>
   </div>
 
@@ -1118,10 +1125,10 @@ const send = (cmd, extra = {}) => post({ cmd, ...extra });
 let S = {
   theme: 'dark', lang: 'ru', volume: 100, pitchCorrection: true,
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
-  autoUpdate: true, loopMode: 'off', screenshotDir: '', recent: []
+  autoUpdate: true, quickLook: true, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.5.0';
-let U = { state: 'idle', ver: '', currentVer: '1.5.0', progress: -1, error: '', autoReady: false };
+let appVersion = '1.6.0';
+let U = { state: 'idle', ver: '', currentVer: '1.6.0', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -1160,6 +1167,7 @@ const I18N = {
     pitchCorrection: 'Сохранять тон голоса при ускорении',
     hwdec: 'Аппаратное ускорение (GPU)', rememberPos: 'Запоминать место просмотра',
     alwaysTop: 'Поверх всех окон (T)', autoUpdate: 'Проверять и ставить обновления',
+    quickLook: 'Быстрый просмотр по Пробелу (QuickLook)',
     defaultApp: 'Плеер по умолчанию', openWinSet: 'Настроить…',
     version: 'Версия', checkUpd: 'Проверить обновления',
     updChecking: 'Проверяю…', updLoading: 'Обновляю…', updTo: 'Обновить до ',
@@ -1172,6 +1180,7 @@ const I18N = {
     kZoom: 'Зум видео', kRotR: 'Повернуть +90° (Shift+R: −90°)',
     kFlipHV: 'Отразить по гор. / верт.', kVol: 'Громкость ±5%',
     kShot: 'Снимок кадра', kInfo: 'О файле и гистограмма', kFs: 'Полный экран',
+    kQuickLook: 'Предпросмотр файла в Проводнике',
     loopOff: 'Выкл', loopOne: '1 файл', loopAll: 'Список',
     plEmpty: 'Плейлист пуст. Добавь файлы или перетащи папку.',
     noTracks: 'Нет дорожек', subsOff: 'Выключены',
@@ -1195,6 +1204,7 @@ const I18N = {
     pitchCorrection: 'Keep voice pitch when speeding up',
     hwdec: 'Hardware acceleration (GPU)', rememberPos: 'Remember playback position',
     alwaysTop: 'Always on top (T)', autoUpdate: 'Auto-check and install updates',
+    quickLook: 'Spacebar Quick Preview (QuickLook)',
     defaultApp: 'Default player', openWinSet: 'Open settings…',
     version: 'Version', checkUpd: 'Check for updates',
     updChecking: 'Checking…', updLoading: 'Updating…', updTo: 'Update to ',
@@ -1207,6 +1217,7 @@ const I18N = {
     kZoom: 'Zoom video', kRotR: 'Rotate +90° (Shift+R: −90°)',
     kFlipHV: 'Flip horizontal / vertical', kVol: 'Volume ±5%',
     kShot: 'Screenshot', kInfo: 'File info & histogram', kFs: 'Fullscreen',
+    kQuickLook: 'Quick preview file in Explorer',
     loopOff: 'Off', loopOne: 'Repeat 1', loopAll: 'Repeat all',
     plEmpty: 'Playlist is empty. Add files or drop a folder.',
     noTracks: 'No tracks', subsOff: 'Disabled',
@@ -1831,6 +1842,7 @@ function renderSettings() {
   $('sqRemember').classList.toggle('on', !!S.rememberPosition);
   $('sqTop').classList.toggle('on', !!S.alwaysOnTop);
   if ($('sqAutoUpd')) $('sqAutoUpd').classList.toggle('on', S.autoUpdate !== false);
+  if ($('sqQuickLook')) $('sqQuickLook').classList.toggle('on', S.quickLook !== false);
   $('shotDirVal').textContent = S.screenshotDir || '—';
   $('shotDirVal').title = S.screenshotDir || '';
   renderLoopBtn();

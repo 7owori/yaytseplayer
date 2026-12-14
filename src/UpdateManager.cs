@@ -28,7 +28,7 @@ namespace YaytsePlayer
     /// </summary>
     public sealed class UpdateManager : IDisposable
     {
-        public const string AppVersion = "1.5.0";
+        public const string AppVersion = "1.6.0";
         public const string Repo = "7owori/yaytseplayer";
         private const string LatestReleaseApi = "https://api.github.com/repos/" + Repo + "/releases/latest";
 
@@ -440,6 +440,9 @@ namespace YaytsePlayer
             string reopenFile = "";
             try { if (relaunch && GetCurrentMediaPath != null) reopenFile = GetCurrentMediaPath() ?? ""; } catch { }
 
+            // Gracefully stop QuickLook background agent before replacing YaytsePlayer.exe
+            try { QuickLookControl.StopDaemon(); } catch { }
+
             if (!string.IsNullOrEmpty(setupExe) && File.Exists(setupExe))
             {
                 try
@@ -478,6 +481,7 @@ namespace YaytsePlayer
                 sb.AppendLine("    goto waitloop");
                 sb.AppendLine("  )");
                 sb.AppendLine(")");
+                sb.AppendLine("taskkill /F /IM YaytsePlayer.exe >nul 2>&1");
                 sb.AppendLine("ping 127.0.0.1 -n 2 >nul");
                 sb.AppendLine("xcopy /E /Y /I /Q \"" + stageDir + "\\*\" \"" + _appDir + "\\\" >nul");
                 sb.AppendLine("if errorlevel 1 (ping 127.0.0.1 -n 2 >nul & xcopy /E /Y /I /Q \"" + stageDir + "\\*\" \"" + _appDir + "\\\" >nul)");

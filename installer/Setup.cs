@@ -233,7 +233,7 @@ namespace YaytsePlayerSetup
 
     internal static class InstallerCore
     {
-        public const string AppVersion = "1.5.0";
+        public const string AppVersion = "1.6.0";
         public const string VideoProgId = "YaytsePlayer.Video";
         public const string AudioProgId = "YaytsePlayer.Audio";
         public const string LegacyProgId = "YaytsePlayer.Media";
@@ -269,6 +269,7 @@ namespace YaytsePlayerSetup
             bool desktopShortcut,
             bool startMenuShortcut,
             bool registerAssociations,
+            bool enableQuickLook,
             Action<int, string> onProgress)
         {
             onProgress(5, "Закрываю запущенные копии ЯйцеПлеера…");
@@ -340,6 +341,34 @@ namespace YaytsePlayerSetup
             {
                 onProgress(92, "Регистрирую ЯйцеПлеер и форматы файлов в Windows…");
                 RegisterWindowsApp(targetDir, exePath, uninstPath);
+            }
+
+            try
+            {
+                using (var runKey = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
+                {
+                    if (runKey != null)
+                    {
+                        if (enableQuickLook)
+                            runKey.SetValue("YaytsePlayerQuickLook", "\"" + exePath + "\" --quicklook");
+                        else
+                            runKey.DeleteValue("YaytsePlayerQuickLook", false);
+                    }
+                }
+            }
+            catch { }
+
+            if (enableQuickLook && File.Exists(exePath))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(exePath, "--quicklook")
+                    {
+                        WorkingDirectory = targetDir,
+                        UseShellExecute = false
+                    });
+                }
+                catch { }
             }
 
             onProgress(100, "Установка завершена!");
@@ -497,6 +526,7 @@ namespace YaytsePlayerSetup
         private EggCheckBox _cbDesktop;
         private EggCheckBox _cbStartMenu;
         private EggCheckBox _cbAssoc;
+        private EggCheckBox _cbQuickLook;
         private EggCheckBox _cbLaunch;
         private Label _statusLbl;
         private RoundedProgressBar _progress;
@@ -511,7 +541,7 @@ namespace YaytsePlayerSetup
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(524, 452);
+            ClientSize = new Size(524, 480);
             BackColor = Bg;
             ForeColor = TextCol;
             Font = new Font("Segoe UI", 9.5f);
@@ -624,15 +654,16 @@ namespace YaytsePlayerSetup
             Controls.Add(_browseBtn);
 
             _cbAssoc = MakeEggCheck("Добавить в «Открыть с помощью» и «Приложения по умолчанию»", new Point(28, 184), true);
-            _cbDesktop = MakeEggCheck("Создать ярлык на рабочем столе", new Point(28, 214), true);
-            _cbStartMenu = MakeEggCheck("Добавить ярлык в меню «Пуск»", new Point(28, 244), true);
-            _cbLaunch = MakeEggCheck("Запустить ЯйцеПлеер сразу после установки", new Point(28, 274), true);
-            Controls.AddRange(new Control[] { _cbAssoc, _cbDesktop, _cbStartMenu, _cbLaunch });
+            _cbQuickLook = MakeEggCheck("Быстрый просмотр файлов по Пробелу в Проводнике (QuickLook)", new Point(28, 214), true);
+            _cbDesktop = MakeEggCheck("Создать ярлык на рабочем столе", new Point(28, 244), true);
+            _cbStartMenu = MakeEggCheck("Добавить ярлык в меню «Пуск»", new Point(28, 274), true);
+            _cbLaunch = MakeEggCheck("Запустить ЯйцеПлеер сразу после установки", new Point(28, 304), true);
+            Controls.AddRange(new Control[] { _cbAssoc, _cbQuickLook, _cbDesktop, _cbStartMenu, _cbLaunch });
 
             _statusLbl = new Label
             {
                 Text = "Готово к установке (~125 МБ вместе со всеми кодеками libmpv)",
-                Location = new Point(28, 318),
+                Location = new Point(28, 346),
                 Size = new Size(468, 22),
                 ForeColor = MutedCol,
                 Font = new Font("Segoe UI", 9f)
@@ -641,14 +672,14 @@ namespace YaytsePlayerSetup
 
             _progress = new RoundedProgressBar
             {
-                Location = new Point(28, 346),
+                Location = new Point(28, 374),
                 Size = new Size(468, 10),
                 TrackColor = Card,
                 FillColor = Accent
             };
             Controls.Add(_progress);
 
-            _defaultAppsBtn = MakeRoundedBtn("Сделать по умолчанию в Windows", new Point(28, 382), new Size(256, 42), false, 21);
+            _defaultAppsBtn = MakeRoundedBtn("Сделать по умолчанию в Windows", new Point(28, 410), new Size(256, 42), false, 21);
             _defaultAppsBtn.Visible = false;
             _defaultAppsBtn.Click += delegate
             {
@@ -660,7 +691,7 @@ namespace YaytsePlayerSetup
             };
             Controls.Add(_defaultAppsBtn);
 
-            _installBtn = MakeRoundedBtn("Установить", new Point(342, 382), new Size(154, 42), true, 21);
+            _installBtn = MakeRoundedBtn("Установить", new Point(342, 410), new Size(154, 42), true, 21);
             _installBtn.Click += OnPrimaryButtonClick;
             Controls.Add(_installBtn);
             Shown += delegate { _installBtn.Focus(); };
@@ -739,18 +770,20 @@ namespace YaytsePlayerSetup
             _browseBtn.Enabled = false;
             _dirBox.Enabled = false;
             _cbAssoc.Enabled = false;
+            _cbQuickLook.Enabled = false;
             _cbDesktop.Enabled = false;
             _cbStartMenu.Enabled = false;
 
             bool desktop = _cbDesktop.Checked;
             bool startMenu = _cbStartMenu.Checked;
             bool assoc = _cbAssoc.Checked;
+            bool quickLook = _cbQuickLook.Checked;
 
             var worker = new Thread((ThreadStart)delegate
             {
                 try
                 {
-                    InstallerCore.Install(targetDir, desktop, startMenu, assoc, SetProgress);
+                    InstallerCore.Install(targetDir, desktop, startMenu, assoc, quickLook, SetProgress);
                     BeginInvoke((Action)delegate
                     {
                         _installing = false;
@@ -771,6 +804,7 @@ namespace YaytsePlayerSetup
                         _browseBtn.Enabled = true;
                         _dirBox.Enabled = true;
                         _cbAssoc.Enabled = true;
+                        _cbQuickLook.Enabled = true;
                         _cbDesktop.Enabled = true;
                         _cbStartMenu.Enabled = true;
                         _statusLbl.ForeColor = Color.FromArgb(0xF0, 0x6A, 0x63);
@@ -817,7 +851,7 @@ namespace YaytsePlayerSetup
                     if (a.StartsWith("/TESTDIR=", StringComparison.OrdinalIgnoreCase))
                     {
                         var dir = a.Substring("/TESTDIR=".Length).Trim('"');
-                        InstallerCore.Install(dir, false, false, false, delegate { });
+                        InstallerCore.Install(dir, false, false, false, false, delegate { });
                         return 0;
                     }
                     if (string.Equals(a, "/S", StringComparison.OrdinalIgnoreCase) || string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase))
@@ -830,7 +864,7 @@ namespace YaytsePlayerSetup
                 if (silent)
                 {
                     var dir = string.IsNullOrWhiteSpace(customDir) ? InstallerCore.DefaultInstallDir() : customDir;
-                    InstallerCore.Install(dir, false, true, true, delegate { });
+                    InstallerCore.Install(dir, false, true, true, true, delegate { });
                     if (relaunch)
                     {
                         var exe = Path.Combine(dir, "YaytsePlayer.exe");

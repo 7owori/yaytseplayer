@@ -78,6 +78,21 @@ namespace YaytsePlayer
                 try { SetProcessDPIAware(); } catch { }
             }
 
+            // QuickLook background tray agent / instant preview mode (separate lightweight instance)
+            if (args != null && args.Length > 0)
+            {
+                if (string.Equals(args[0], "--quicklook", StringComparison.OrdinalIgnoreCase))
+                {
+                    QuickLookHost.RunDaemon(args.Length > 1 ? args[1] : null);
+                    return;
+                }
+                if (string.Equals(args[0], "--quicklook-preview", StringComparison.OrdinalIgnoreCase) && args.Length > 1)
+                {
+                    QuickLookHost.RunOneShotPreview(args[1]);
+                    return;
+                }
+            }
+
             bool createdNew;
             using (var mutex = new Mutex(true, MutexName, out createdNew))
             {

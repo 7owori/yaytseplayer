@@ -27,6 +27,7 @@ namespace YaytsePlayer
         public bool rememberPosition { get; set; }
         public bool alwaysOnTop { get; set; }
         public bool autoUpdate { get; set; }
+        public bool quickLook { get; set; }
         public string lastSeenVersion { get; set; }
         public string loopMode { get; set; }
         public string screenshotDir { get; set; }
@@ -44,6 +45,7 @@ namespace YaytsePlayer
             rememberPosition = true;
             alwaysOnTop = false;
             autoUpdate = true;
+            quickLook = true;
             lastSeenVersion = "";
             loopMode = "off";
             screenshotDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "YaytsePlayer");
@@ -80,9 +82,11 @@ namespace YaytsePlayer
                     var s = Json.Deserialize<PlayerSettings>(text);
                     if (s != null)
                     {
-                        // Preserve default true for autoUpdate when migrating older settings.json that lacked this key
+                        // Preserve default true for autoUpdate & quickLook when migrating older settings.json
                         if (text.IndexOf("\"autoUpdate\"", StringComparison.OrdinalIgnoreCase) < 0)
                             s.autoUpdate = true;
+                        if (text.IndexOf("\"quickLook\"", StringComparison.OrdinalIgnoreCase) < 0)
+                            s.quickLook = true;
                         if (s.lastSeenVersion == null) s.lastSeenVersion = "";
                         if (s.recent == null) s.recent = new List<RecentItem>();
                         if (s.positions == null) s.positions = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);

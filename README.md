@@ -31,6 +31,8 @@
 - **Точное управление скоростью:** шаг `±0,1×` клавишами `Z` / `C` (работает и в русской раскладке `Я` / `С`), сброс `X`, пресеты `0,5×`, `1×`, `1,5×`, `2×`, сохранение тона голоса.
 - **Перемотка и покадровый просмотр:** стрелки `←` / `→` мотают на `±15 с`, а `Shift + ←` / `Shift + →` ставят на паузу и шагают ровно по одному кадру.
 - **Поворот, отражение и зум:** поворот на `±90°` (`R` / `Shift+R`), GPU-отражение по горизонтали и вертикали (`H` / `V`), приближение колесом мыши и перемещение по увеличенному кадру зажатой ЛКМ.
+- **Быстрый просмотр по Пробелу (QuickLook):** выдели любое видео или аудио в Проводнике Windows (включая вкладки Windows 11) или на Рабочем столе и нажми `Space` — мгновенно откроется компактное окно предпросмотра с автоподстройкой под формат, перемоткой и переключением файлов; `Space` / `Esc` закрывает, `Enter` открывает в полном плеере с того же места.
+- **О файле и живая RGB-гистограмма (`I`):** карточка с типом файла, разрешением, размером, битрейтом, кодеками и динамической цветовой гистограммой прямо в реальном времени.
 - **Компактный аудиоплеер:** для музыки и голосовых сообщений открывается аккуратное компактное окно с логотипом-нотой и реальным 32-полосным FFT-спектром (WASAPI Process Loopback — реагирует на реальные частоты и громкость звука).
 - **Чистый монохромный интерфейс:** видео во всё окно без верхних рамок, полупрозрачная нижняя панель с автоскрытием через 2,5 секунды, тёмная и светлая темы, русский и английский язык, плейлист, выбор дорожек и субтитров, снимки кадров (`S`).
 
@@ -66,6 +68,7 @@
 | `src/PlayerForm.cs` | главное окно, прозрачный WebView2-оверлей поверх `libmpv`, хоткеи, компактный аудиорежим |
 | `src/MpvEngine.cs` | обёртка над `libmpv-2.dll`, GPU-шейдеры отражения, зум, панорамирование, кеш метаданных |
 | `src/AudioSpectrum.cs` | захват звука процесса через WASAPI Process Loopback и 2048-точечный FFT |
+| `src/QuickLook.cs` | фоновый трей-агент, перехват `Space` в Проводнике/Рабочем столе и нативное окно быстрого просмотра |
 | `src/UpdateManager.cs` | проверка релизов на GitHub, фоновая загрузка и автоматическая установка обновлений |
 | `ui/ui.html` | весь интерфейс плеера одним файлом |
 | `installer/` | установщик (`Setup.cs`) и деинсталлятор (`Uninstall.cs`) с регистрацией видео/аудио иконок |
@@ -87,6 +90,8 @@ YaytsePlayer is a minimalist monochrome Windows desktop player for all video and
 - Plays virtually every video and audio format with GPU hardware decoding.
 - Smooth speed stepping (`Z`/`C` ±0.1×, `X` reset, presets `0.5×` / `1×` / `1.5×` / `2×`, pitch preservation).
 - `←`/`→` ±15s seek, `Shift+←`/`→` single-frame step, mouse-wheel zoom + LMB pan, `±90°` rotation (`R`), GPU H/V flip (`H`/`V`), PNG screenshots (`S`).
+- Spacebar Quick Preview (QuickLook) directly from Windows 10/11 Explorer (including tabs) and Desktop — press `Space` to peek, `Enter` to continue in the full player.
+- Real-time file metadata panel (`I`) with a live dynamic RGB + Luminance color histogram.
 - Compact audio mini-player with a real 32-band WASAPI Process Loopback FFT visualizer.
 - Dark & light monochrome themes, Russian & English UI, auto-hiding translucent bottom bar (2.5s AFK).
 

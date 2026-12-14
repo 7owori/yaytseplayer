@@ -138,6 +138,7 @@ namespace YaytsePlayer
 
         private readonly List<PlaylistEntry> _playlist = new List<PlaylistEntry>();
         private int _playlistIndex = -1;
+        private double _pendingStartSeek = 0;
 
         private bool _webReady = false;
         private bool _mpvReady = false;
@@ -165,6 +166,12 @@ namespace YaytsePlayer
             foreach (var a in rawArgs)
             {
                 if (string.Equals(a, "--updated", StringComparison.OrdinalIgnoreCase)) updatedFlag = true;
+                else if (a != null && a.StartsWith("--seek=", StringComparison.OrdinalIgnoreCase))
+                {
+                    double sec;
+                    if (double.TryParse(a.Substring("--seek=".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out sec) && sec > 0)
+                        _pendingStartSeek = sec;
+                }
                 else if (!string.IsNullOrWhiteSpace(a)) fileArgs.Add(a);
             }
             _startupArgs = fileArgs.ToArray();
@@ -450,6 +457,12 @@ namespace YaytsePlayer
             StartSingleInstancePipeServer();
             StartHistogramThread();
             _updater.StartWatcher();
+
+            if (_settings.quickLook)
+            {
+                QuickLookControl.SyncAutoStart(true, Application.ExecutablePath);
+                QuickLookControl.EnsureDaemonRunning(Application.ExecutablePath);
+            }
         }
 
         private void StartHistogramThread()
@@ -543,8 +556,22 @@ namespace YaytsePlayer
                                     TopMost = true;
                                     TopMost = _settings.alwaysOnTop;
                                     SyncOverlayBounds();
-                                    var paths = lines.Where(l => l != "__ACTIVATE__" && (File.Exists(l) || Directory.Exists(l))).ToArray();
-                                    if (paths.Length > 0) OpenPaths(paths, true);
+                                    double pipeSeek = 0;
+                                    var pipePaths = new List<string>();
+                                    foreach (var l in lines)
+                                    {
+                                        if (l == "__ACTIVATE__") continue;
+                                        if (l.StartsWith("--seek=", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            double sec;
+                                            if (double.TryParse(l.Substring("--seek=".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out sec) && sec > 0)
+                                                pipeSeek = sec;
+                                            continue;
+                                        }
+                                        if (File.Exists(l) || Directory.Exists(l)) pipePaths.Add(l);
+                                    }
+                                    if (pipeSeek > 0) _pendingStartSeek = pipeSeek;
+                                    if (pipePaths.Count > 0) OpenPaths(pipePaths, true);
                                 });
                             }
                         }
@@ -876,9 +903,17 @@ namespace YaytsePlayer
 
             _playlistIndex = index;
             double resumeAt = 0;
-            double savedPos;
-            if (_settings.rememberPosition && _settings.positions.TryGetValue(entry.path, out savedPos))
-                resumeAt = savedPos;
+            if (_pendingStartSeek > 0)
+            {
+                resumeAt = _pendingStartSeek;
+                _pendingStartSeek = 0;
+            }
+            else
+            {
+                double savedPos;
+                if (_settings.rememberPosition && _settings.positions.TryGetValue(entry.path, out savedPos))
+                    resumeAt = savedPos;
+            }
 
             _mpv.LoadFile(entry.path, resumeAt);
             Text = entry.name + " — ЯйцеПлеер";
@@ -1292,6 +1327,12 @@ namespace YaytsePlayer
                 case "autoUpdate":
                     _settings.autoUpdate = Convert.ToBoolean(val);
                     break;
+                case "quickLook":
+                    _settings.quickLook = Convert.ToBoolean(val);
+                    QuickLookControl.SyncAutoStart(_settings.quickLook, Application.ExecutablePath);
+                    if (_settings.quickLook) QuickLookControl.EnsureDaemonRunning(Application.ExecutablePath);
+                    else QuickLookControl.StopDaemon();
+                    break;
                 case "loopMode":
                     var lm = Convert.ToString(val);
                     if (lm == "off" || lm == "one" || lm == "all") _settings.loopMode = lm;
@@ -1302,6 +1343,8 @@ namespace YaytsePlayer
                     break;
             }
             SettingsStore.Save(_settings);
+            if (key == "theme" || key == "lang" || key == "pitchCorrection" || key == "hwdec")
+                QuickLookControl.NotifySettingsChanged();
             PushSettings();
         }
 

@@ -71,6 +71,15 @@ namespace YaytsePlayerUninstaller
                 }
                 catch { }
 
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                    {
+                        if (k != null) k.DeleteValue("YaytsePlayerQuickLook", false);
+                    }
+                }
+                catch { }
+
                 foreach (var ext in Extensions)
                 {
                     try
