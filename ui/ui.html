@@ -281,6 +281,10 @@ html[data-theme=light] #histWrap{background:rgba(0,0,0,.06)}
 }
 .dtab:hover{color:var(--ink)}
 .dtab.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1px rgba(var(--tint),.14)}
+#sideDrawer:not(.photoSettings) .photoOnly,
+#sideDrawer.photoSettings .playbackOnly{display:none}
+.photoSettings .drawerHead{padding:16px 16px 13px}
+.photoSettings .photoHeading{font:600 14px var(--sans);color:var(--title)}
 .drawerClose{
   width:30px;height:30px;border-radius:999px;display:grid;place-items:center;
   color:var(--muted);font-size:18px;line-height:1;background:var(--well);
@@ -645,6 +649,13 @@ body.audioMode.singleItem #nextBtn{display:none!important}
 }
 @keyframes spin{to{transform:rotate(360deg)}}
 .verSub{font:11.5px/1.35 var(--mono);color:var(--muted)}
+.tubePromo{display:flex;align-items:center;gap:10px;padding:13px 2px;border-bottom:1px solid var(--line)}
+.tubePromo>svg{flex:none;width:30px;height:34px}
+.tubeInfo{flex:1;min-width:0}
+.tubeInfo strong{font:600 14px var(--sans);color:var(--title)}
+.tubeInfo small{display:block;margin-top:3px;font:12px/1.3 var(--sans);color:var(--muted);overflow-wrap:anywhere}
+#tubeBtn svg{width:14px;height:14px}
+#tubeBtn.busy svg{display:none}
 .updErr{
   margin-top:6px;padding:8px 10px;border-radius:10px;
   background:var(--well);box-shadow:var(--edge);font:11.5px/1.4 var(--sans);color:var(--muted);
@@ -1158,7 +1169,8 @@ body.booting #bottomScrim{display:none!important}
 <!-- Smoothly Sliding Translucent Right Drawer (Settings / Tracks / Playlist) -->
 <aside id="sideDrawer">
   <div class="drawerHead">
-    <div class="drawerTabs">
+    <div class="photoOnly photoHeading" data-i18n="settings">Настройки</div>
+    <div class="drawerTabs playbackOnly">
       <button class="dtab" data-tab="settings" onclick="openDrawer('settings')" data-i18n="settings">Настройки</button>
       <button class="dtab" data-tab="tracks" onclick="openDrawer('tracks')" data-i18n="tracks">Дорожки</button>
       <button class="dtab" data-tab="playlist" onclick="openDrawer('playlist')" data-i18n="playlist">Плейлист</button>
@@ -1185,7 +1197,7 @@ body.booting #bottomScrim{display:none!important}
         <button data-v="en" onclick="setSetting('lang','en')">EN</button>
       </div>
     </div>
-    <div class="srow">
+    <div class="srow playbackOnly">
       <span data-i18n="speedStep">Шаг скорости (Z / C)</span>
       <div class="pill" id="stepSeg">
         <button data-v="0.05" onclick="setSetting('speedStep',0.05)">0,05</button>
@@ -1193,7 +1205,7 @@ body.booting #bottomScrim{display:none!important}
         <button data-v="0.25" onclick="setSetting('speedStep',0.25)">0,25</button>
       </div>
     </div>
-    <div class="srowStack">
+    <div class="srowStack playbackOnly">
       <div class="srowTop">
         <span data-i18n="shotDir">Папка снимков</span>
         <div style="display:flex;gap:4px">
@@ -1203,19 +1215,19 @@ body.booting #bottomScrim{display:none!important}
       </div>
       <div class="pathVal" id="shotDirVal" title="">—</div>
     </div>
-    <div class="srow">
+    <div class="srow playbackOnly">
       <button class="toggle" onclick="toggleBool('pitchCorrection')">
         <i class="sq" id="sqPitch"></i>
         <span data-i18n="pitchCorrection">Сохранять тон голоса при ускорении</span>
       </button>
     </div>
-    <div class="srow">
+    <div class="srow playbackOnly">
       <button class="toggle" onclick="toggleBool('hwdec')">
         <i class="sq" id="sqHwdec"></i>
         <span data-i18n="hwdec">Аппаратное ускорение (GPU)</span>
       </button>
     </div>
-    <div class="srow">
+    <div class="srow playbackOnly">
       <button class="toggle" onclick="toggleBool('rememberPosition')">
         <i class="sq" id="sqRemember"></i>
         <span data-i18n="rememberPos">Запоминать место просмотра</span>
@@ -1248,15 +1260,41 @@ body.booting #bottomScrim{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.0 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.1 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
       </div>
     </div>
 
+    <div class="tubePromo">
+      <svg viewBox="0 0 32 36" aria-hidden="true">
+        <path fill="#c4302b" d="M16 1C8 1 2 15 2 21a14 14 0 0 0 28 0C30 15 24 1 16 1Z"/>
+        <path fill="white" d="M12.5 13.5v13L23 20Z"/>
+      </svg>
+      <div class="tubeInfo">
+        <strong data-i18n="tubeName">Яйцатюб</strong>
+        <small id="tubeStatus" role="status">Загрузка видео и аудио с YouTube</small>
+      </div>
+      <button class="updBtn" id="tubeBtn" onclick="tubeClick()" aria-describedby="tubeStatus">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8m-3-3 3 3 3-3M2 10v3h12v-3"/></svg>
+        <span id="tubeLabel">Скачать</span>
+      </button>
+    </div>
     <div class="grpLabel" style="margin-top:14px"><span data-i18n="shortcuts">Горячие клавиши</span></div>
-    <div class="keysCard">
+    <div class="keysCard photoOnly">
+      <kbd>← / →</kbd><span data-i18n="kPhotoStep">Предыдущее / следующее фото</span>
+      <kbd>+ / −</kbd><span data-i18n="kPhotoZoom">Изменить масштаб</span>
+      <kbd>0</kbd><span data-i18n="kPhotoFit">Вписать в окно</span>
+      <kbd>1</kbd><span data-i18n="kActual">Масштаб 100%</span>
+      <kbd>L</kbd><span data-i18n="kFilmstrip">Лента миниатюр</span>
+      <kbd>R</kbd><span data-i18n="kRotR">Повернуть +90° (Shift+R: −90°)</span>
+      <kbd>H / V</kbd><span data-i18n="kFlipHV">Отразить по гор. / верт.</span>
+      <kbd>I</kbd><span data-i18n="kInfo">О файле и гистограмма</span>
+      <kbd>F</kbd><span data-i18n="kFs">Полный экран</span>
+      <kbd>Space</kbd><span data-i18n="kQuickLook">Предпросмотр файла в Проводнике</span>
+    </div>
+    <div class="keysCard playbackOnly">
       <kbd>Space</kbd><span data-i18n="kPlay">Пауза / Воспроизведение</span>
       <kbd>Z / C</kbd><span data-i18n="kSpeedZC">Скорость −0,1× / +0,1× (X: 1,0×)</span>
       <kbd>← / →</kbd><span data-i18n="kSeek15">Перемотка на ±15 сек</span>
@@ -1564,8 +1602,9 @@ let S = {
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, quickLook: true, filmstripOpen: false, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.8.0';
-let U = { state: 'idle', ver: '', currentVer: '1.8.0', progress: -1, error: '', autoReady: false };
+let appVersion = '1.8.1';
+let U = { state: 'idle', ver: '', currentVer: appVersion, progress: -1, error: '', autoReady: false };
+let tube = { state: 'idle' };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -1610,6 +1649,11 @@ const I18N = {
     quickLook: 'Быстрый просмотр по Пробелу (QuickLook)',
     defaultApp: 'Плеер по умолчанию', openWinSet: 'Настроить…',
     version: 'Версия', checkUpd: 'Проверить обновления',
+    tubeName: 'Яйцатюб', tubeHint: 'Загрузка видео и аудио с YouTube',
+    tubeDownload: 'Скачать', tubeBusy: 'Загрузка…', tubeDone: 'Установщик в «Загрузках»',
+    tubeFolder: 'Показать', tubeError: 'Не удалось скачать установщик', tubeRetry: 'Повторить',
+    kPhotoStep: 'Предыдущее / следующее фото', kPhotoZoom: 'Изменить масштаб',
+    kPhotoFit: 'Вписать в окно', kActual: 'Масштаб 100%', kFilmstrip: 'Лента миниатюр',
     updChecking: 'Проверяю…', updLoading: 'Обновляю…', updTo: 'Обновить до ',
     updLatest: '✓ последняя версия', updErrHint: 'Не удалось проверить или скачать обновление. Проверь интернет.',
     updRestart: 'Программа перезапустится сама', updDoneToast: 'Обновлено до ',
@@ -1652,6 +1696,11 @@ const I18N = {
     quickLook: 'Spacebar Quick Preview (QuickLook)',
     defaultApp: 'Default player', openWinSet: 'Open settings…',
     version: 'Version', checkUpd: 'Check for updates',
+    tubeName: 'Yaytsatube', tubeHint: 'Download video and audio from YouTube',
+    tubeDownload: 'Download', tubeBusy: 'Downloading…', tubeDone: 'Installer saved to Downloads',
+    tubeFolder: 'Show file', tubeError: 'Could not download the installer', tubeRetry: 'Retry',
+    kPhotoStep: 'Previous / next photo', kPhotoZoom: 'Zoom in / out',
+    kPhotoFit: 'Fit to window', kActual: 'Zoom to 100%', kFilmstrip: 'Toggle filmstrip',
     updChecking: 'Checking…', updLoading: 'Updating…', updTo: 'Update to ',
     updLatest: '✓ up to date', updErrHint: 'Failed to check or download the update. Check your connection.',
     updRestart: 'The app will restart automatically', updDoneToast: 'Updated to ',
@@ -1690,6 +1739,7 @@ function applyLang() {
   renderInfoPanel();
   if (typeof buildRatioGrid === 'function') buildRatioGrid();
   renderUpdate(U, true);
+  renderTube();
 }
 
 function fmtTime(sec) {
@@ -1956,6 +2006,7 @@ function cycleLoop() {
 
 /* ===== Smooth Sliding Right Settings Drawer & Info/Histogram Drawer ===== */
 function openDrawer(tab) {
+  if (PH.active) tab = 'settings';
   if (infoOpen) closeInfo();
   if (photoEditOpen) closePhotoEdit();
   activeDrawer = tab;
@@ -2390,6 +2441,23 @@ function renderUpdate(u, force) {
   }
 }
 
+function renderTube() {
+  const busy = tube.state === 'loading', ready = tube.state === 'done', failed = tube.state === 'error';
+  const btn = $('tubeBtn');
+  btn.disabled = busy;
+  btn.classList.toggle('busy', busy);
+  $('tubeLabel').textContent = busy ? (tube.progress >= 0 ? tube.progress + '%' : tr('tubeBusy'))
+    : tr(ready ? 'tubeFolder' : failed ? 'tubeRetry' : 'tubeDownload');
+  $('tubeStatus').textContent = tr(ready ? 'tubeDone' : failed ? 'tubeError' : 'tubeHint');
+}
+function tubeClick() {
+  if (tube.state === 'loading') return;
+  if (tube.state === 'done') return send('showTubeFile');
+  tube = { state: 'loading', progress: -1 };
+  renderTube();
+  send('downloadTube');
+}
+
 function updClick() {
   const apply = U.state === 'found';
   updHoldUntil = Date.now() + 750;
@@ -2554,6 +2622,8 @@ window.addEventListener('keydown', e => {
   const alt = e.altKey;
 
   if (alt && e.code === 'Enter') { e.preventDefault(); send('toggleFullscreen'); return; }
+  // The host handles image shortcuts. Do not send playback commands for unbound keys.
+  if (PH.active) return;
   if (ctrl) {
     if (e.code === 'KeyO') { e.preventDefault(); send('openFile'); return; }
     if (e.code === 'Digit0' || e.code === 'Numpad0') { e.preventDefault(); send('resetTransform'); return; }
@@ -3280,6 +3350,14 @@ function showPreviewNote(message = '', error = false) {
 }
 
 function handlePhotoPayload(m) {
+  if (!!m.active !== PH.active) {
+    $('sideDrawer').classList.toggle('photoSettings', !!m.active);
+    $('tab-settings').scrollTop = 0;
+    if (m.active) {
+      closeCtxMenu();
+      if (activeDrawer && activeDrawer !== 'settings') openDrawer('settings');
+    }
+  }
   showPreviewNote();
   document.body.classList.toggle('previewOnly', !!m.current?.previewOnly);
   if (!m.active) {
@@ -3856,6 +3934,10 @@ window.chrome?.webview?.addEventListener('message', e => {
       if (!openingPhoto) document.body.classList.remove('booting');
       if (m.update) renderUpdate(m.update, true);
       if (m.updated) setTimeout(() => showToast('✓ ' + tr('updDoneToast') + appVersion), 700);
+      break;
+    case 'tubeDownload':
+      tube = m;
+      renderTube();
       break;
     case 'update':
       if (m.update) renderUpdate(m.update);
