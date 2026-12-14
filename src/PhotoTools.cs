@@ -133,7 +133,7 @@ namespace YaytsePlayer
 
         public static bool IsNativePhotoDecodable(string path)
         {
-            return IsGdiStaticDecodable(path) || IsWicImageExt(path);
+            return DocumentPreview.Handles(path) || IsGdiStaticDecodable(path) || IsWicImageExt(path);
         }
 
         public static void ApplyExifOrientation(Image img)
@@ -334,9 +334,17 @@ namespace YaytsePlayer
             }
         }
 
-        public static Bitmap LoadBitmapUnlocked(string path, out bool isAnimated)
+        public static Bitmap LoadBitmapUnlocked(string path, out bool isAnimated, Func<bool> cancelled = null)
         {
             isAnimated = false;
+            if (DocumentPreview.Handles(path))
+            {
+                var preview = DocumentPreview.Load(path, false, cancelled);
+                if (preview != null || (cancelled != null && cancelled())) return preview;
+                var fallback = TryGetShellBitmap(path, 2048);
+                if (fallback != null) fallback.Tag = "thumbnail";
+                return fallback;
+            }
             byte[] bytes = null;
             try
             {
@@ -390,19 +398,33 @@ namespace YaytsePlayer
             }
         }
 
-        public static byte[] GetImageResponseBytes(string path, out string mime)
+        public static byte[] GetImageResponseBytes(string path, out string mime, out bool thumbnail, Func<bool> cancelled)
         {
+            thumbnail = false;
             mime = GetMimeType(path);
             if (!File.Exists(path)) return null;
             if (IsBrowserNativeImage(path))
             {
                 return ReadFileUnlocked(path);
             }
-            // Fallback for TIFF etc.: decode via GDI+ and serve as lossless PNG
+            var jpeg = DocumentPreview.BrowserJpeg(path);
+            if (jpeg != null) { mime = "image/jpeg"; return jpeg; }
+            // Fallback for TIFF etc.: decode and serve as lossless PNG.
             bool anim;
-            using (var bmp = LoadBitmapUnlocked(path, out anim))
+            using (var bmp = LoadBitmapUnlocked(path, out anim, cancelled))
             {
-                if (bmp == null) return null;
+                if (bmp == null || (cancelled != null && cancelled())) return null;
+                thumbnail = object.Equals(bmp.Tag, "thumbnail");
+                if (object.Equals(bmp.Tag, "opaque") && (long)bmp.Width * bmp.Height >= 1000000)
+                {
+                    mime = "image/bmp";
+                    return BrowserBitmap(bmp);
+                }
+                if (string.Equals(Path.GetExtension(path), ".arw", StringComparison.OrdinalIgnoreCase))
+                {
+                    mime = "image/jpeg";
+                    return EncodeJpeg(bmp, 96);
+                }
                 mime = "image/png";
                 using (var ms = new MemoryStream())
                 {
@@ -410,6 +432,33 @@ namespace YaytsePlayer
                     return ms.ToArray();
                 }
             }
+        }
+
+        // Local WebView2 can consume an uncompressed top-down BMP without re-encoding
+        // a large opaque composite as PNG. Transparent images retain their alpha via PNG.
+        private static byte[] BrowserBitmap(Bitmap bmp)
+        {
+            int length = checked(bmp.Width * bmp.Height * 4);
+            var result = new byte[54 + length];
+            using (var writer = new BinaryWriter(new MemoryStream(result)))
+            {
+                writer.Write((ushort)0x4d42);
+                writer.Write(result.Length);
+                writer.Write(0);
+                writer.Write(54);
+                writer.Write(40);
+                writer.Write(bmp.Width);
+                writer.Write(-bmp.Height);
+                writer.Write((ushort)1);
+                writer.Write((ushort)32);
+                writer.Write(0);
+                writer.Write(length);
+            }
+            var bits = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly,
+                                    PixelFormat.Format32bppPArgb);
+            try { Marshal.Copy(bits.Scan0, result, 54, length); }
+            finally { bmp.UnlockBits(bits); }
+            return result;
         }
 
         private static byte[] TryShellThumbnailJpeg(string path, int maxW, int maxH)
@@ -483,7 +532,7 @@ namespace YaytsePlayer
             }
         }
 
-        private static void ApplyExifOrientationValue(Image img, int orient)
+        internal static void ApplyExifOrientationValue(Image img, int orient)
         {
             RotateFlipType rf = RotateFlipType.RotateNoneFlipNone;
             switch (orient)
@@ -528,7 +577,12 @@ namespace YaytsePlayer
                 }
 
                 // 1. Lightning-fast Windows Shell thumbnail cache (handles 25MP+ DSLR JPG, PNG, WebP, HEIC, AVIF in ~1ms!)
-                result = TryShellThumbnailJpeg(path, 160, 120);
+                if (DocumentPreview.Handles(path))
+                {
+                    using (var doc = DocumentPreview.Load(path, true))
+                        if (doc != null) result = EncodeJpeg(doc, 84);
+                }
+                if (result == null) result = TryShellThumbnailJpeg(path, 160, 120);
 
                 // 2. Embedded EXIF thumbnail inside camera JPEGs (~2ms, zero full-res decode!)
                 if (result == null && IsGdiStaticDecodable(path))
@@ -632,7 +686,9 @@ namespace YaytsePlayer
                 if (File.Exists(path))
                 {
                     meta.fileSize = new FileInfo(path).Length;
-                    if (IsWicImageExt(path))
+                    if (DocumentPreview.Handles(path))
+                        DocumentPreview.ReadInfo(path, meta);
+                    else if (IsWicImageExt(path))
                     {
                         var bytes = ReadFileUnlocked(path);
                         TryReadWicMeta(bytes, meta);
@@ -691,6 +747,7 @@ namespace YaytsePlayer
 
         public static bool MoveToRecycleBin(string path)
         {
+            if (DocumentPreview.Handles(path)) return false;
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
             try
             {
@@ -773,6 +830,7 @@ namespace YaytsePlayer
 
         public static bool ResizeAndSave(string srcPath, string dstPath, int targetW, int targetH, string format, int quality, byte[] fallbackSourceBytes)
         {
+            if (DocumentPreview.Handles(srcPath) || DocumentPreview.Handles(dstPath)) return false;
             if (targetW < 1 || targetH < 1 || targetW > 16384 || targetH > 16384) return false;
             Bitmap src = null;
             try
@@ -828,7 +886,7 @@ namespace YaytsePlayer
 
         public static bool SaveDataUrlOrBytesAtomic(byte[] rawBytes, string dstPath, string format, int quality)
         {
-            if (rawBytes == null || rawBytes.Length == 0 || string.IsNullOrWhiteSpace(dstPath)) return false;
+            if (rawBytes == null || rawBytes.Length == 0 || string.IsNullOrWhiteSpace(dstPath) || DocumentPreview.Handles(dstPath)) return false;
             try
             {
                 string fmt = (format ?? (Path.GetExtension(dstPath) ?? ".png").TrimStart('.')).ToLowerInvariant();
@@ -929,7 +987,7 @@ namespace YaytsePlayer
                 using (var cap = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\YaytsePlayer\Capabilities\FileAssociations", true))
                 {
                     if (cap == null) return;
-                    if (cap.GetValue(".png") != null) return; // Already registered
+                    if (cap.GetValue(".png") != null && cap.GetValue(".arw") != null && cap.GetValue(".psd") != null) return;
 
                     string installDir = Path.GetDirectoryName(exePath) ?? "";
                     string icoFile = Path.Combine(installDir, "assets", "icon.ico");
