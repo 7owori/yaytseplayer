@@ -30,7 +30,7 @@ namespace YaytsePlayer
         {
             ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".m4v",
             ".ts", ".m2ts", ".mts", ".vob", ".3gp", ".3g2", ".ogv", ".rm", ".rmvb", ".asf",
-            ".divx", ".f4v", ".mxf", ".gif", ".webp"
+            ".divx", ".f4v", ".mxf"
         };
 
         public static readonly HashSet<string> AudioExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -40,16 +40,27 @@ namespace YaytsePlayer
             ".caf", ".spx", ".mid", ".midi", ".mp2", ".ra", ".tta", ".tak"
         };
 
+        public static readonly HashSet<string> ImageExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".ico",
+            ".jfif", ".jpe", ".avif", ".heic", ".heif", ".svg"
+        };
+
         public static bool IsAudioOnlyExt(string path)
         {
             return AudioExts.Contains(Path.GetExtension(path) ?? "");
+        }
+
+        public static bool IsImageExt(string path)
+        {
+            return ImageExts.Contains(Path.GetExtension(path) ?? "");
         }
 
         public static bool IsSupportedMedia(string path)
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
             var ext = Path.GetExtension(path) ?? "";
-            return VideoExts.Contains(ext) || AudioExts.Contains(ext);
+            return VideoExts.Contains(ext) || AudioExts.Contains(ext) || ImageExts.Contains(ext);
         }
 
         public static void SyncAutoStart(bool enabled, string exePath)
@@ -583,6 +594,7 @@ namespace YaytsePlayer
         private const int DWMWCP_ROUND = 2;
         private const int WM_ERASEBKGND = 0x0014;
         private const int WM_WINDOWPOSCHANGED = 0x0047;
+        private const int WM_EXITSIZEMOVE = 0x0232;
         private const int WM_KEYDOWN = 0x0100;
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_NCLBUTTONDOWN = 0x00A1;
@@ -704,8 +716,16 @@ namespace YaytsePlayer
         private readonly List<string> _folderMedia = new List<string>();
         private int _folderIndex = -1;
         private bool _isAudioMode = false;
+        private bool _isPhotoMode = false;
+        private Bitmap _photoBmp = null;
+        private int _photoRotate = 0;
+        private bool _photoFlipH = false, _photoFlipV = false;
+        private double _photoZoom = 1.0; // relative to fit-to-window (1.0 = fit)
+        private bool _photoActualSize = false;
+        private float _photoPanX = 0f, _photoPanY = 0f;
         private bool _sizedForCurrent = false;
         private int _lastVideoW = 0, _lastVideoH = 0;
+        private bool _userResizedFlag = false;
 
         // HUD animation & interaction state
         private float _hudAlpha = 1.0f;
@@ -733,7 +753,7 @@ namespace YaytsePlayer
 
         // Interactive HUD hit rects (recomputed on paint)
         private Rectangle _rcTopBar, _rcBottomBar, _rcSeekTrack, _rcSeekHit, _rcVolTrack, _rcVolHit;
-        private Rectangle _rcBtnClose, _rcBtnOpen, _rcBtnPlay, _rcBtnPrev, _rcBtnNext, _rcBtnMute, _rcBtnSpeed, _rcBtnRot;
+        private Rectangle _rcBtnClose, _rcBtnOpen, _rcBtnPlay, _rcBtnPrev, _rcBtnNext, _rcBtnMute, _rcBtnSpeed, _rcBtnRot, _rcBtnZoom, _rcBtnActual, _rcBtnDel;
 
         private readonly Timer _renderTimer = new Timer { Interval = 33 };
         private readonly Timer _explorerPollTimer = new Timer { Interval = 260 };
@@ -887,6 +907,16 @@ namespace YaytsePlayer
                 m.Result = (IntPtr)1;
                 return;
             }
+            if (m.Msg == WM_EXITSIZEMOVE && Visible && !_closing && !_isAudioMode && _userResizedFlag)
+            {
+                _userResizedFlag = false;
+                if (Width >= 380 && Height >= 220)
+                {
+                    _settings.quickLookW = Width;
+                    _settings.quickLookH = Height;
+                    SettingsStore.Save(_settings);
+                }
+            }
             base.WndProc(ref m);
             if (m.Msg == WM_WINDOWPOSCHANGED && Visible && !_closing)
             {
@@ -942,7 +972,7 @@ namespace YaytsePlayer
                 {
                     var items = Directory.GetFiles(dir)
                         .Where(QuickLookControl.IsSupportedMedia)
-                        .OrderBy(f => f, StringComparer.CurrentCultureIgnoreCase)
+                        .OrderBy(f => f, NaturalStringComparer.Instance)
                         .ToList();
                     _folderMedia.AddRange(items);
                     _folderIndex = _folderMedia.FindIndex(f => string.Equals(f, filePath, StringComparison.OrdinalIgnoreCase));
@@ -957,17 +987,64 @@ namespace YaytsePlayer
             }
         }
 
+        private void DisposePhotoBitmap()
+        {
+            if (_photoBmp != null)
+            {
+                try { _photoBmp.Dispose(); } catch { }
+                _photoBmp = null;
+            }
+        }
+
         private void LoadPreviewFile(string filePath, bool repositionOnActiveScreen)
         {
             _currentPath = filePath;
             _sizedForCurrent = false;
             _lastVideoW = 0;
             _lastVideoH = 0;
+            _photoRotate = 0;
+            _photoFlipH = false;
+            _photoFlipV = false;
+            _photoPanX = 0f;
+            _photoPanY = 0f;
+            _photoActualSize = false;
+            _photoZoom = Math.Pow(2.0, _settings.quickLookZoom);
+            if (_photoZoom < 0.25 || _photoZoom > 8.0) _photoZoom = 1.0;
+
+            DisposePhotoBitmap();
             _isAudioMode = QuickLookControl.IsAudioOnlyExt(filePath);
+            _isPhotoMode = false;
+
+            // Instant native GDI+ path for static photos (zero libmpv delay, zero file lock!)
+            if (!_isAudioMode && QuickLookControl.IsImageExt(filePath) && PhotoTools.IsGdiStaticDecodable(filePath))
+            {
+                bool isAnim;
+                var bmp = PhotoTools.LoadBitmapUnlocked(filePath, out isAnim);
+                if (bmp != null && !isAnim)
+                {
+                    _isPhotoMode = true;
+                    _photoBmp = bmp;
+                    StopSpectrum();
+                    if (_mpvReady && !_mpv.IsIdle) { try { _mpv.Stop(); } catch { } }
+                    _videoPanel.Visible = false;
+                    FitWindowToVideo(bmp.Width, bmp.Height);
+                    if (repositionOnActiveScreen)
+                        SizeAndCenter(Width, Height, true);
+                    _hudAlpha = 1.0f;
+                    _lastActivityTick = Environment.TickCount;
+                    _forceRepaint = true;
+                    SyncHudGeometry(true);
+                    return;
+                }
+                if (bmp != null) bmp.Dispose();
+            }
 
             _mpv.SetVolume(_settings.volume, false);
             _mpv.SetSpeed(1.0, false);
             _mpv.ResetTransform(false);
+            // Restore remembered QuickLook zoom scale so consecutive videos keep the exact same zoom!
+            if (Math.Abs(_settings.quickLookZoom) > 0.01)
+                _mpv.SetZoom(_settings.quickLookZoom, false);
 
             if (_isAudioMode)
             {
@@ -979,8 +1056,10 @@ namespace YaytsePlayer
             {
                 StopSpectrum();
                 _videoPanel.Visible = true;
-                if (!Visible || Size.Height < 280)
-                    SizeAndCenter(780, 460, repositionOnActiveScreen);
+                int initW = _settings.quickLookW >= 380 ? _settings.quickLookW : 780;
+                int initH = _settings.quickLookH >= 220 ? _settings.quickLookH : 460;
+                if (!Visible || Size.Height < 260)
+                    SizeAndCenter(initW, initH, repositionOnActiveScreen);
             }
 
             _mpv.LoadFile(filePath, 0);
@@ -998,8 +1077,8 @@ namespace YaytsePlayer
                 try { screen = Screen.FromHandle(_sourceExplorerHwnd); } catch { }
             }
             var wa = screen.WorkingArea;
-            int maxW = (int)(wa.Width * 0.74);
-            int maxH = (int)(wa.Height * 0.78);
+            int maxW = (int)(wa.Width * 0.92);
+            int maxH = (int)(wa.Height * 0.92);
             w = Math.Max(MinimumSize.Width, Math.Min(maxW, w));
             h = Math.Max(MinimumSize.Height, Math.Min(maxH, h));
 
@@ -1030,26 +1109,31 @@ namespace YaytsePlayer
 
             var screen = Screen.FromControl(this);
             var wa = screen.WorkingArea;
-            double maxW = wa.Width * 0.72;
-            double maxH = wa.Height * 0.78;
             double aspect = (double)vw / vh;
+            double tw, th;
 
-            double tw = Math.Min(Math.Max(vw, 560), maxW);
-            double th = tw / aspect;
-            if (th > maxH)
+            if (_settings.quickLookW >= 380 && _settings.quickLookH >= 220)
             {
-                th = maxH;
-                tw = th * aspect;
+                // Keep the user's preferred QuickLook window scale across files while matching the new aspect ratio!
+                double maxW = wa.Width * 0.90;
+                double maxH = wa.Height * 0.90;
+                double targetArea = (double)_settings.quickLookW * _settings.quickLookH;
+                tw = Math.Sqrt(targetArea * aspect);
+                th = tw / aspect;
+                if (tw > maxW) { tw = maxW; th = tw / aspect; }
+                if (th > maxH) { th = maxH; tw = th * aspect; }
+                if (tw < 380) { tw = 380; th = Math.Min(maxH, tw / aspect); }
+                if (th < 220) { th = 220; tw = Math.Min(maxW, th * aspect); }
             }
-            if (tw < 420)
+            else
             {
-                tw = 420;
-                th = Math.Min(maxH, tw / aspect);
-            }
-            if (th < 260)
-            {
-                th = 260;
-                tw = Math.Min(maxW, th * aspect);
+                double maxW = wa.Width * 0.72;
+                double maxH = wa.Height * 0.78;
+                tw = Math.Min(Math.Max(vw, 560), maxW);
+                th = tw / aspect;
+                if (th > maxH) { th = maxH; tw = th * aspect; }
+                if (tw < 420) { tw = 420; th = Math.Min(maxH, tw / aspect); }
+                if (th < 260) { th = 260; tw = Math.Min(maxW, th * aspect); }
             }
             SizeAndCenter((int)Math.Round(tw), (int)Math.Round(th), false);
         }
@@ -1070,6 +1154,8 @@ namespace YaytsePlayer
             {
                 try { _mpv.Stop(); } catch { }
             }
+            DisposePhotoBitmap();
+            _isPhotoMode = false;
 
             if (_hud != null && !_hud.IsDisposed) _hud.Hide();
             Hide();
@@ -1086,7 +1172,7 @@ namespace YaytsePlayer
         {
             if (string.IsNullOrEmpty(_currentPath) || !File.Exists(_currentPath)) return;
             string file = _currentPath;
-            double pos = _mpvReady && !_mpv.IsIdle ? _mpv.TimePos : 0;
+            double pos = (!_isPhotoMode && _mpvReady && !_mpv.IsIdle) ? _mpv.TimePos : 0;
             DismissPreview(false);
 
             try
@@ -1103,6 +1189,75 @@ namespace YaytsePlayer
                 });
             }
             catch { }
+        }
+
+        private void DeleteCurrentPreviewFile()
+        {
+            if (string.IsNullOrEmpty(_currentPath) || !File.Exists(_currentPath)) return;
+            string victim = _currentPath;
+            int oldIdx = _folderIndex;
+            DisposePhotoBitmap();
+            if (_mpvReady && !_mpv.IsIdle) { try { _mpv.Stop(); } catch { } }
+            if (PhotoTools.MoveToRecycleBin(victim))
+            {
+                if (oldIdx >= 0 && oldIdx < _folderMedia.Count) _folderMedia.RemoveAt(oldIdx);
+                if (_folderMedia.Count == 0)
+                {
+                    DismissPreview(true);
+                    return;
+                }
+                _folderIndex = Math.Min(oldIdx, _folderMedia.Count - 1);
+                LoadPreviewFile(_folderMedia[_folderIndex], false);
+                ShowOsd(_settings.lang == "en" ? "Moved to Recycle Bin" : "Удалено в корзину");
+            }
+        }
+
+        private void ResetQuickLookZoom(bool showOsd)
+        {
+            _settings.quickLookZoom = 0.0;
+            SettingsStore.Save(_settings);
+            if (_isPhotoMode)
+            {
+                _photoActualSize = false;
+                _photoZoom = 1.0;
+                _photoPanX = 0f;
+                _photoPanY = 0f;
+                if (showOsd) ShowOsd(_settings.lang == "en" ? "Fit to window" : "По размеру окна");
+            }
+            else if (_mpvReady)
+            {
+                _mpv.ResetZoom(false);
+                if (showOsd) ShowOsd("Зум: 100%");
+            }
+            _forceRepaint = true;
+        }
+
+        private void TogglePhotoActualSize()
+        {
+            if (!_isPhotoMode || _photoBmp == null) return;
+            _photoActualSize = !_photoActualSize;
+            _photoPanX = 0f;
+            _photoPanY = 0f;
+            if (!_photoActualSize)
+            {
+                _photoZoom = 1.0;
+                ShowOsd(_settings.lang == "en" ? "Fit to window" : "По размеру окна");
+            }
+            else
+            {
+                ShowOsd(_settings.lang == "en" ? "Actual size (1:1)" : "Фактический размер (1:1)");
+            }
+            _forceRepaint = true;
+        }
+
+        private double GetEffectivePhotoScale()
+        {
+            if (_photoBmp == null || ClientSize.Width < 2 || ClientSize.Height < 2) return 1.0;
+            bool swapped = (_photoRotate % 180) != 0;
+            double iw = swapped ? _photoBmp.Height : _photoBmp.Width;
+            double ih = swapped ? _photoBmp.Width : _photoBmp.Height;
+            double fit = Math.Min(ClientSize.Width / iw, ClientSize.Height / ih);
+            return _photoActualSize ? 1.0 : fit * _photoZoom;
         }
 
         private void StepFolderFile(int delta)
@@ -1278,6 +1433,7 @@ namespace YaytsePlayer
                     if (_mpvReady && !_mpv.IsIdle) { _mpv.TogglePause(); WakeHud(); _forceRepaint = true; }
                     return true;
                 case Keys.Left:
+                    if (_isPhotoMode) { StepFolderFile(-1); return true; }
                     if (_mpvReady && !_mpv.IsIdle)
                     {
                         if (shift) { _mpv.FrameStep(false); ShowOsd("−1 кадр"); }
@@ -1286,6 +1442,7 @@ namespace YaytsePlayer
                     }
                     return true;
                 case Keys.Right:
+                    if (_isPhotoMode) { StepFolderFile(1); return true; }
                     if (_mpvReady && !_mpv.IsIdle)
                     {
                         if (shift) { _mpv.FrameStep(true); ShowOsd("+1 кадр"); }
@@ -1344,7 +1501,13 @@ namespace YaytsePlayer
                     }
                     return true;
                 case Keys.R:
-                    if (_mpvReady && !_isAudioMode)
+                    if (_isPhotoMode)
+                    {
+                        _photoRotate = ((_photoRotate + (shift ? -90 : 90)) % 360 + 360) % 360;
+                        ShowOsd("Поворот: " + _photoRotate + "°");
+                        WakeHud();
+                    }
+                    else if (_mpvReady && !_isAudioMode)
                     {
                         _mpv.RotateBy(shift ? -90 : 90);
                         ShowOsd("Поворот: " + _mpv.Rotation + "°");
@@ -1352,7 +1515,13 @@ namespace YaytsePlayer
                     }
                     return true;
                 case Keys.H:
-                    if (_mpvReady && !_isAudioMode)
+                    if (_isPhotoMode)
+                    {
+                        _photoFlipH = !_photoFlipH;
+                        ShowOsd(_photoFlipH ? "Отражено по гориз." : "Отражение сброшено");
+                        WakeHud();
+                    }
+                    else if (_mpvReady && !_isAudioMode)
                     {
                         _mpv.ToggleFlipH();
                         ShowOsd(_mpv.FlipH ? "Отражено по гориз." : "Отражение сброшено");
@@ -1360,21 +1529,28 @@ namespace YaytsePlayer
                     }
                     return true;
                 case Keys.V:
-                    if (_mpvReady && !_isAudioMode)
+                    if (_isPhotoMode)
+                    {
+                        _photoFlipV = !_photoFlipV;
+                        ShowOsd(_photoFlipV ? "Отражено по верт." : "Отражение сброшено");
+                        WakeHud();
+                    }
+                    else if (_mpvReady && !_isAudioMode)
                     {
                         _mpv.ToggleFlipV();
                         ShowOsd(_mpv.FlipV ? "Отражено по верт." : "Отражение сброшено");
                         WakeHud();
                     }
                     return true;
+                case Keys.D1:
+                    if (_isPhotoMode) { TogglePhotoActualSize(); WakeHud(); return true; }
+                    return false;
                 case Keys.D0:
-                    if (_mpvReady && !_isAudioMode && Math.Abs(_mpv.CurrentZoom) > 0.01)
-                    {
-                        _mpv.ResetZoom(false);
-                        ShowOsd("Зум: 100%");
-                        WakeHud();
-                    }
+                    if (!_isAudioMode) { ResetQuickLookZoom(true); WakeHud(); return true; }
                     return true;
+                case Keys.Delete:
+                    if (_isPhotoMode) { DeleteCurrentPreviewFile(); return true; }
+                    return false;
                 case Keys.PageUp:
                     StepFolderFile(-1);
                     return true;
@@ -1391,12 +1567,15 @@ namespace YaytsePlayer
         {
             if (_rcBtnClose.Contains(pt)) return "close";
             if (_rcBtnOpen.Contains(pt)) return "open";
-            if (_rcBtnPlay.Contains(pt)) return "play";
+            if (!_rcBtnPlay.IsEmpty && _rcBtnPlay.Contains(pt)) return "play";
             if (!_rcBtnPrev.IsEmpty && _rcBtnPrev.Contains(pt)) return "prev";
             if (!_rcBtnNext.IsEmpty && _rcBtnNext.Contains(pt)) return "next";
-            if (_rcBtnMute.Contains(pt)) return "mute";
-            if (_rcBtnSpeed.Contains(pt)) return "speed";
+            if (!_rcBtnMute.IsEmpty && _rcBtnMute.Contains(pt)) return "mute";
+            if (!_rcBtnSpeed.IsEmpty && _rcBtnSpeed.Contains(pt)) return "speed";
             if (!_rcBtnRot.IsEmpty && _rcBtnRot.Contains(pt)) return "rot";
+            if (!_rcBtnZoom.IsEmpty && _rcBtnZoom.Contains(pt)) return "zoomReset";
+            if (!_rcBtnActual.IsEmpty && _rcBtnActual.Contains(pt)) return "actual";
+            if (!_rcBtnDel.IsEmpty && _rcBtnDel.Contains(pt)) return "del";
             return "";
         }
 
@@ -1413,16 +1592,25 @@ namespace YaytsePlayer
                 Location = new Point(_winStartPos.X + (cur.X - _dragStartScreen.X), _winStartPos.Y + (cur.Y - _dragStartScreen.Y));
                 return;
             }
-            if (_panningVideo && _mpvReady)
+            if (_panningVideo)
             {
                 int dx = e.X - _lastPanPt.X;
                 int dy = e.Y - _lastPanPt.Y;
                 if (Math.Abs(dx) > 2 || Math.Abs(dy) > 2) _didDrag = true;
                 _lastPanPt = e.Location;
-                double scale = Math.Pow(2.0, _mpv.CurrentZoom);
-                double normX = dx / Math.Max(1.0, ClientSize.Width * scale);
-                double normY = dy / Math.Max(1.0, ClientSize.Height * scale);
-                _mpv.AdjustPan(normX, normY);
+                if (_isPhotoMode)
+                {
+                    _photoPanX += dx;
+                    _photoPanY += dy;
+                    _forceRepaint = true;
+                }
+                else if (_mpvReady)
+                {
+                    double scale = Math.Pow(2.0, _mpv.CurrentZoom);
+                    double normX = dx / Math.Max(1.0, ClientSize.Width * scale);
+                    double normY = dy / Math.Max(1.0, ClientSize.Height * scale);
+                    _mpv.AdjustPan(normX, normY);
+                }
                 return;
             }
             if (_draggingSeek && _mpvReady && _rcSeekTrack.Width > 4)
@@ -1472,10 +1660,9 @@ namespace YaytsePlayer
         private void Hud_MouseDown(object sender, MouseEventArgs e)
         {
             WakeHud();
-            if (e.Button == MouseButtons.Middle && _mpvReady && !_isAudioMode)
+            if (e.Button == MouseButtons.Middle && !_isAudioMode)
             {
-                _mpv.ResetZoom(false);
-                ShowOsd("Зум: 100%");
+                ResetQuickLookZoom(true);
                 return;
             }
             if (e.Button != MouseButtons.Left) return;
@@ -1483,6 +1670,7 @@ namespace YaytsePlayer
             int ht = CalcResizeHitTest(e.X, e.Y);
             if (ht != HTCLIENT)
             {
+                _userResizedFlag = true;
                 ReleaseCapture();
                 SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)ht, IntPtr.Zero);
                 return;
@@ -1490,13 +1678,13 @@ namespace YaytsePlayer
 
             _didDrag = false;
 
-            if (_rcSeekHit.Contains(e.Location) && _mpvReady && _mpv.Duration > 0)
+            if (!_isPhotoMode && _rcSeekHit.Contains(e.Location) && _mpvReady && _mpv.Duration > 0)
             {
                 _draggingSeek = true;
                 SeekFromX(e.Location.X);
                 return;
             }
-            if (_rcVolHit.Contains(e.Location) && _mpvReady)
+            if (!_isPhotoMode && _rcVolHit.Contains(e.Location) && _mpvReady)
             {
                 _draggingVol = true;
                 VolumeFromX(e.Location.X);
@@ -1510,8 +1698,8 @@ namespace YaytsePlayer
                 return;
             }
 
-            // Dragging top bar or audio surface moves window; dragging zoomed video pans; dragging normal video moves window
-            if (!_isAudioMode && _mpvReady && Math.Abs(_mpv.CurrentZoom) > 0.01 && !_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
+            bool zoomed = _isPhotoMode ? (_photoActualSize || Math.Abs(_photoZoom - 1.0) > 0.02) : (_mpvReady && Math.Abs(_mpv.CurrentZoom) > 0.01);
+            if (!_isAudioMode && zoomed && !_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
             {
                 _panningVideo = true;
                 _lastPanPt = e.Location;
@@ -1537,7 +1725,7 @@ namespace YaytsePlayer
             _didDrag = false;
 
             // Simple click on video or audio disc toggles play/pause!
-            if (!wasDrag && (wasMove || wasPan) && !_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
+            if (!_isPhotoMode && !wasDrag && (wasMove || wasPan) && !_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
             {
                 if (_mpvReady && !_mpv.IsIdle)
                 {
@@ -1565,8 +1753,27 @@ namespace YaytsePlayer
 
         private void Hud_MouseWheel(object sender, MouseEventArgs e)
         {
-            if (!_mpvReady) return;
             WakeHud();
+            if (_isPhotoMode)
+            {
+                if (_photoActualSize)
+                {
+                    double curEff = GetEffectivePhotoScale();
+                    bool swapped = (_photoRotate % 180) != 0;
+                    double fit = _photoBmp != null ? Math.Min((double)ClientSize.Width / (swapped ? _photoBmp.Height : _photoBmp.Width), (double)ClientSize.Height / (swapped ? _photoBmp.Width : _photoBmp.Height)) : 1.0;
+                    _photoZoom = fit > 0 ? curEff / fit : 1.0;
+                    _photoActualSize = false;
+                }
+                double factor = e.Delta > 0 ? 1.15 : (1.0 / 1.15);
+                _photoZoom = Math.Max(0.25, Math.Min(12.0, _photoZoom * factor));
+                if (Math.Abs(_photoZoom - 1.0) < 0.05) { _photoZoom = 1.0; _photoPanX = 0; _photoPanY = 0; }
+                _settings.quickLookZoom = Math.Round(Math.Log(_photoZoom, 2.0), 3);
+                SettingsStore.Save(_settings);
+                ShowOsd("Зум: " + Math.Round(GetEffectivePhotoScale() * 100) + "%");
+                _forceRepaint = true;
+                return;
+            }
+            if (!_mpvReady) return;
             if (_isAudioMode || _rcBottomBar.Contains(e.Location))
             {
                 _mpv.SetVolume(_mpv.CurrentVolume + (e.Delta > 0 ? 5 : -5), false);
@@ -1575,8 +1782,10 @@ namespace YaytsePlayer
             }
             else
             {
-                _mpv.AdjustZoom(e.Delta > 0 ? 0.14 : -0.14);
-                int pct = (int)Math.Round(Math.Pow(2.0, _mpv.CurrentZoom) * 100);
+                double nz = _mpv.AdjustZoom(e.Delta > 0 ? 0.14 : -0.14);
+                _settings.quickLookZoom = Math.Round(nz, 3);
+                SettingsStore.Save(_settings);
+                int pct = (int)Math.Round(Math.Pow(2.0, nz) * 100);
                 ShowOsd("Зум: " + pct + "%");
             }
         }
@@ -1637,11 +1846,25 @@ namespace YaytsePlayer
                     }
                     break;
                 case "rot":
-                    if (_mpvReady && !_isAudioMode)
+                    if (_isPhotoMode)
+                    {
+                        _photoRotate = (_photoRotate + 90) % 360;
+                        ShowOsd("Поворот: " + _photoRotate + "°");
+                    }
+                    else if (_mpvReady && !_isAudioMode)
                     {
                         _mpv.RotateBy(90);
                         ShowOsd("Поворот: " + _mpv.Rotation + "°");
                     }
+                    break;
+                case "zoomReset":
+                    ResetQuickLookZoom(true);
+                    break;
+                case "actual":
+                    TogglePhotoActualSize();
+                    break;
+                case "del":
+                    DeleteCurrentPreviewFile();
                     break;
             }
             _forceRepaint = true;
@@ -1654,7 +1877,7 @@ namespace YaytsePlayer
             if (!Visible || _closing || _hud == null || _hud.IsDisposed) return;
 
             int now = Environment.TickCount;
-            bool keepHudVisible = _isAudioMode || _draggingSeek || _draggingVol || (_mpvReady && _mpv.IsPaused)
+            bool keepHudVisible = _isAudioMode || _draggingSeek || _draggingVol || (!_isPhotoMode && _mpvReady && _mpv.IsPaused)
                 || _rcTopBar.Contains(_hoverPt) || _rcBottomBar.Contains(_hoverPt);
 
             float targetAlpha = (keepHudVisible || unchecked(now - _lastActivityTick) < 2500) ? 1.0f : 0.0f;
@@ -1738,11 +1961,146 @@ namespace YaytsePlayer
 
                 if (_isAudioMode)
                     DrawAudioCard(g, w, h, snap, osdActive);
+                else if (_isPhotoMode)
+                    DrawPhotoView(g, w, h, osdActive);
                 else
                     DrawVideoHud(g, w, h, snap, osdActive);
 
                 _hud.PresentBitmap(bmp, pt.X, pt.Y);
             }
+        }
+
+        private void DrawPhotoView(Graphics g, int w, int h, bool osdActive)
+        {
+            using (var bgBr = new SolidBrush(Color.FromArgb(255, 20, 20, 20)))
+                g.FillRectangle(bgBr, 0, 0, w, h);
+
+            if (_photoBmp != null)
+            {
+                double eff = GetEffectivePhotoScale();
+                var st = g.Save();
+                g.InterpolationMode = eff >= 4.0 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.TranslateTransform(w / 2f + _photoPanX, h / 2f + _photoPanY);
+                if (_photoFlipH || _photoFlipV) g.ScaleTransform(_photoFlipH ? -1f : 1f, _photoFlipV ? -1f : 1f);
+                if (_photoRotate != 0) g.RotateTransform(_photoRotate);
+                float dw = (float)(_photoBmp.Width * eff);
+                float dh = (float)(_photoBmp.Height * eff);
+                g.DrawImage(_photoBmp, -dw / 2f, -dh / 2f, dw, dh);
+                g.Restore(st);
+            }
+
+            _rcSeekTrack = _rcSeekHit = _rcVolTrack = _rcVolHit = Rectangle.Empty;
+            _rcBtnPlay = _rcBtnMute = _rcBtnSpeed = Rectangle.Empty;
+
+            int a = (int)Math.Round(_hudAlpha * 255);
+            if (a > 4)
+            {
+                var fakeSnap = new MpvStateSnapshot
+                {
+                    videoWidth = _photoBmp != null ? _photoBmp.Width : 0,
+                    videoHeight = _photoBmp != null ? _photoBmp.Height : 0
+                };
+                _rcTopBar = new Rectangle(10, 10, w - 20, 34);
+                DrawGlassPill(g, _rcTopBar, 12, a);
+                DrawTopBarContents(g, _rcTopBar, fakeSnap, a, false);
+
+                int dockH = 42;
+                int dockW = Math.Min(w - 20, 370);
+                _rcBottomBar = new Rectangle((w - dockW) / 2, h - dockH - 12, dockW, dockH);
+                DrawGlassPill(g, _rcBottomBar, 15, a);
+                DrawPhotoBottomBar(g, _rcBottomBar, a);
+            }
+            else
+            {
+                _rcTopBar = _rcBottomBar = Rectangle.Empty;
+                _rcBtnClose = _rcBtnOpen = _rcBtnPrev = _rcBtnNext = _rcBtnRot = _rcBtnZoom = _rcBtnActual = _rcBtnDel = Rectangle.Empty;
+            }
+
+            if (osdActive && !string.IsNullOrEmpty(_osdText))
+                DrawOsdPill(g, w, 54, _osdText);
+        }
+
+        private void DrawPhotoBottomBar(Graphics g, Rectangle bar, int alpha)
+        {
+            float af = alpha / 255f;
+            int btnSz = 26;
+            int y = bar.Y + (bar.Height - btnSz) / 2;
+
+            // Left: 1:1 actual size pill + zoom pill
+            int lx = bar.X + 10;
+            _rcBtnActual = new Rectangle(lx, y + 2, 34, btnSz - 4);
+            using (var gp = RoundedRect(_rcBtnActual, 11))
+            using (var br = new SolidBrush(_photoActualSize
+                ? Color.FromArgb((int)(238 * af), 238, 238, 238)
+                : Color.FromArgb((int)((_hoverBtn == "actual" ? 56 : 26) * af), 255, 255, 255)))
+                g.FillPath(br, gp);
+            using (var tb = new SolidBrush(_photoActualSize ? Color.FromArgb(alpha, 20, 20, 20) : Color.FromArgb((int)(225 * af), 235, 235, 235)))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString("1:1", _fontMonoBold, tb, _rcBtnActual, sf);
+
+            int zPct = (int)Math.Round(GetEffectivePhotoScale() * 100);
+            _rcBtnZoom = new Rectangle(_rcBtnActual.Right + 5, y + 2, 46, btnSz - 4);
+            bool zHi = Math.Abs(_photoZoom - 1.0) > 0.03 || _photoActualSize;
+            using (var gp = RoundedRect(_rcBtnZoom, 11))
+            using (var br = new SolidBrush(Color.FromArgb((int)((_hoverBtn == "zoomReset" ? 56 : (zHi ? 34 : 18)) * af), 255, 255, 255)))
+                g.FillPath(br, gp);
+            using (var tb = new SolidBrush(Color.FromArgb((int)(220 * af), 230, 230, 230)))
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                g.DrawString(zPct + "%", _fontMono, tb, _rcBtnZoom, sf);
+
+            // Center: Prev / Next
+            int midX = bar.X + bar.Width / 2;
+            if (_folderMedia.Count > 1)
+            {
+                _rcBtnPrev = new Rectangle(midX - btnSz - 3, y, btnSz, btnSz);
+                _rcBtnNext = new Rectangle(midX + 3, y, btnSz, btnSz);
+                DrawIconButton(g, _rcBtnPrev, _hoverBtn == "prev", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+                {
+                    using (var p = new Pen(fg, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                        gg.DrawLines(p, new[] { new Point(cx + 2, cy - 5), new Point(cx - 3, cy), new Point(cx + 2, cy + 5) });
+                    }
+                });
+                DrawIconButton(g, _rcBtnNext, _hoverBtn == "next", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+                {
+                    using (var p = new Pen(fg, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                        gg.DrawLines(p, new[] { new Point(cx - 2, cy - 5), new Point(cx + 3, cy), new Point(cx - 2, cy + 5) });
+                    }
+                });
+            }
+            else
+            {
+                _rcBtnPrev = _rcBtnNext = Rectangle.Empty;
+            }
+
+            // Right: Rotate + Trash
+            _rcBtnDel = new Rectangle(bar.Right - btnSz - 10, y, btnSz, btnSz);
+            _rcBtnRot = new Rectangle(_rcBtnDel.Left - btnSz - 4, y, btnSz, btnSz);
+            DrawIconButton(g, _rcBtnRot, _hoverBtn == "rot" || _photoRotate != 0, alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+            {
+                int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                using (var p = new Pen(fg, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    gg.DrawArc(p, cx - 5, cy - 5, 10, 10, -45, 275);
+                    gg.DrawLines(p, new[] { new Point(cx + 5, cy - 5), new Point(cx + 5, cy - 1), new Point(cx + 1, cy - 1) });
+                }
+            });
+            DrawIconButton(g, _rcBtnDel, _hoverBtn == "del", alpha, delegate(Graphics gg, Rectangle rc, Color fg)
+            {
+                int cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2;
+                using (var p = new Pen(fg, 1.4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    gg.DrawLine(p, cx - 5, cy - 4, cx + 5, cy - 4);
+                    gg.DrawLine(p, cx - 2, cy - 6, cx + 2, cy - 6);
+                    gg.DrawRectangle(p, cx - 4, cy - 4, 8, 9);
+                    gg.DrawLine(p, cx - 1.5f, cy - 1.5f, cx - 1.5f, cy + 2.5f);
+                    gg.DrawLine(p, cx + 1.5f, cy - 1.5f, cx + 1.5f, cy + 2.5f);
+                }
+            });
         }
 
         private void DrawVideoHud(Graphics g, int w, int h, MpvStateSnapshot s, bool osdActive)
@@ -1751,6 +2109,7 @@ namespace YaytsePlayer
             using (var hitBr = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
                 g.FillRectangle(hitBr, 0, 0, w, h);
 
+            _rcBtnActual = _rcBtnDel = Rectangle.Empty;
             int a = (int)Math.Round(_hudAlpha * 255);
             if (a > 4)
             {
@@ -1771,7 +2130,7 @@ namespace YaytsePlayer
                 _rcBottomBar = Rectangle.Empty;
                 _rcSeekHit = Rectangle.Empty;
                 _rcVolHit = Rectangle.Empty;
-                _rcBtnClose = _rcBtnOpen = _rcBtnPlay = _rcBtnPrev = _rcBtnNext = _rcBtnMute = _rcBtnSpeed = _rcBtnRot = Rectangle.Empty;
+                _rcBtnClose = _rcBtnOpen = _rcBtnPlay = _rcBtnPrev = _rcBtnNext = _rcBtnMute = _rcBtnSpeed = _rcBtnRot = _rcBtnZoom = Rectangle.Empty;
             }
 
             if (osdActive && !string.IsNullOrEmpty(_osdText))
@@ -2151,6 +2510,23 @@ namespace YaytsePlayer
             using (var tb = new SolidBrush(spActive ? Color.FromArgb(alpha, 22, 22, 22) : Color.FromArgb((int)(225 * af), 232, 232, 232)))
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                 g.DrawString(spText, _fontMonoBold, tb, _rcBtnSpeed, sf);
+
+            // Show clickable zoom reset pill when video zoom != 100% (persisted across files!)
+            if (showRotate && Math.Abs(s.zoom) > 0.015)
+            {
+                int zW = 46;
+                _rcBtnZoom = new Rectangle(_rcBtnSpeed.Left - zW - 5, rowY + 2, zW, btnSz - 4);
+                using (var gp = RoundedRect(_rcBtnZoom, 11))
+                using (var br = new SolidBrush(Color.FromArgb((int)((_hoverBtn == "zoomReset" ? 245 : 225) * af), 236, 236, 236)))
+                    g.FillPath(br, gp);
+                using (var tb = new SolidBrush(Color.FromArgb(alpha, 22, 22, 22)))
+                using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(s.zoomPct + "%", _fontMonoBold, tb, _rcBtnZoom, sf);
+            }
+            else
+            {
+                _rcBtnZoom = Rectangle.Empty;
+            }
         }
 
         private void DrawGlassPill(Graphics g, Rectangle rc, int radius, int alpha)
@@ -2288,6 +2664,7 @@ namespace YaytsePlayer
                 try { _renderTimer.Stop(); _renderTimer.Dispose(); } catch { }
                 try { _explorerPollTimer.Stop(); _explorerPollTimer.Dispose(); } catch { }
                 try { _spectrum.Dispose(); } catch { }
+                DisposePhotoBitmap();
                 try { if (_mpvReady) _mpv.Dispose(); } catch { }
                 try { if (_hud != null && !_hud.IsDisposed) _hud.Close(); } catch { }
                 try { _fontTitle.Dispose(); _fontAudioTitle.Dispose(); _fontSub.Dispose(); _fontMono.Dispose(); _fontMonoBold.Dispose(); _fontOsd.Dispose(); } catch { }

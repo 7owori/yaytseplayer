@@ -233,9 +233,10 @@ namespace YaytsePlayerSetup
 
     internal static class InstallerCore
     {
-        public const string AppVersion = "1.6.0";
+        public const string AppVersion = "1.7.0";
         public const string VideoProgId = "YaytsePlayer.Video";
         public const string AudioProgId = "YaytsePlayer.Audio";
+        public const string ImageProgId = "YaytsePlayer.Image";
         public const string LegacyProgId = "YaytsePlayer.Media";
 
         public static readonly string[] VideoExtensions = new[]
@@ -250,6 +251,12 @@ namespace YaytsePlayerSetup
             ".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".aac", ".m4a", ".wma", ".alac",
             ".ape", ".ac3", ".eac3", ".dts", ".aiff", ".aif", ".mka", ".wv", ".mpc", ".amr",
             ".caf", ".spx", ".mp2", ".tta", ".tak"
+        };
+
+        public static readonly string[] ImageExtensions = new[]
+        {
+            ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".ico",
+            ".jfif", ".jpe", ".avif", ".heic", ".heif", ".svg"
         };
 
         [DllImport("shell32.dll")]
@@ -415,6 +422,8 @@ namespace YaytsePlayerSetup
             RegisterProgId(VideoProgId, "Видеофайл ЯйцеПлеера", videoIconVal, openCmd);
             // Audio ProgID (глазунья со знаком ноты!)
             RegisterProgId(AudioProgId, "Аудиофайл ЯйцеПлеера", audioIconVal, openCmd);
+            // Image ProgID (изображения и фото)
+            RegisterProgId(ImageProgId, "Изображение ЯйцеПлеера", videoIconVal, openCmd);
             // Keep legacy ProgID pointing cleanly to video icon for backwards compatibility
             RegisterProgId(LegacyProgId, "Медиафайл ЯйцеПлеера", videoIconVal, openCmd);
 
@@ -430,12 +439,13 @@ namespace YaytsePlayerSetup
             {
                 foreach (var ext in VideoExtensions) sup.SetValue(ext, "");
                 foreach (var ext in AudioExtensions) sup.SetValue(ext, "");
+                foreach (var ext in ImageExtensions) sup.SetValue(ext, "");
             }
 
             using (var cap = Registry.CurrentUser.CreateSubKey(@"Software\YaytsePlayer\Capabilities"))
             {
                 cap.SetValue("ApplicationName", "ЯйцеПлеер");
-                cap.SetValue("ApplicationDescription", "Плеер для воспроизведения всех аудио и видео форматов");
+                cap.SetValue("ApplicationDescription", "Плеер и просмотрщик для всех видео, аудио и фото форматов");
                 cap.SetValue("ApplicationIcon", iconVal);
             }
             using (var assoc = Registry.CurrentUser.CreateSubKey(@"Software\YaytsePlayer\Capabilities\FileAssociations"))
@@ -456,6 +466,14 @@ namespace YaytsePlayerSetup
                     {
                         ow.SetValue(AudioProgId, "");
                         try { ow.DeleteValue(LegacyProgId, false); } catch { }
+                    }
+                }
+                foreach (var ext in ImageExtensions)
+                {
+                    assoc.SetValue(ext, ImageProgId);
+                    using (var ow = Registry.CurrentUser.CreateSubKey(@"Software\Classes\" + ext + @"\OpenWithProgids"))
+                    {
+                        ow.SetValue(ImageProgId, "");
                     }
                 }
             }

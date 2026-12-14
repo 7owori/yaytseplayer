@@ -28,6 +28,10 @@ namespace YaytsePlayer
         public bool alwaysOnTop { get; set; }
         public bool autoUpdate { get; set; }
         public bool quickLook { get; set; }
+        public int quickLookW { get; set; }
+        public int quickLookH { get; set; }
+        public double quickLookZoom { get; set; }
+        public bool filmstripOpen { get; set; }
         public string lastSeenVersion { get; set; }
         public string loopMode { get; set; }
         public string screenshotDir { get; set; }
@@ -46,6 +50,10 @@ namespace YaytsePlayer
             alwaysOnTop = false;
             autoUpdate = true;
             quickLook = true;
+            quickLookW = 0;
+            quickLookH = 0;
+            quickLookZoom = 0.0;
+            filmstripOpen = true;
             lastSeenVersion = "";
             loopMode = "off";
             screenshotDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "YaytsePlayer");
@@ -87,6 +95,9 @@ namespace YaytsePlayer
                             s.autoUpdate = true;
                         if (text.IndexOf("\"quickLook\"", StringComparison.OrdinalIgnoreCase) < 0)
                             s.quickLook = true;
+                        if (text.IndexOf("\"filmstripOpen\"", StringComparison.OrdinalIgnoreCase) < 0)
+                            s.filmstripOpen = true;
+                        if (s.quickLookZoom < -1.5 || s.quickLookZoom > 3.5) s.quickLookZoom = 0.0;
                         if (s.lastSeenVersion == null) s.lastSeenVersion = "";
                         if (s.recent == null) s.recent = new List<RecentItem>();
                         if (s.positions == null) s.positions = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);

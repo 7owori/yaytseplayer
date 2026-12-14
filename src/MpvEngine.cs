@@ -694,6 +694,37 @@ namespace YaytsePlayer
             SetPan(nx, ny);
         }
 
+        public double SetZoom(double z, bool showOsd)
+        {
+            double clamped;
+            lock (_lock)
+            {
+                clamped = Math.Round(Math.Max(-1.0, Math.Min(3.0, z)), 3);
+                CurrentZoom = clamped;
+                if (clamped <= 0.001)
+                {
+                    CurrentPanX = 0.0;
+                    CurrentPanY = 0.0;
+                }
+                if (_ctx != IntPtr.Zero)
+                {
+                    mpv_set_property_string(_ctx, ToUtf8Z("video-zoom"), ToUtf8Z(clamped.ToString("0.###", CultureInfo.InvariantCulture)));
+                    if (clamped <= 0.001)
+                    {
+                        mpv_set_property_string(_ctx, ToUtf8Z("video-pan-x"), ToUtf8Z("0"));
+                        mpv_set_property_string(_ctx, ToUtf8Z("video-pan-y"), ToUtf8Z("0"));
+                    }
+                }
+            }
+            if (showOsd)
+            {
+                int pct = (int)Math.Round(Math.Pow(2.0, clamped) * 100.0);
+                ShowOsd("Зум: " + pct + "%", 1100);
+            }
+            RaiseStateChanged();
+            return clamped;
+        }
+
         public void ResetZoom(bool showOsd)
         {
             lock (_lock)

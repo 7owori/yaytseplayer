@@ -93,19 +93,9 @@ namespace YaytsePlayer
         [DllImport("user32.dll")]
         private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
 
-        private static readonly HashSet<string> VideoExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv", ".wmv", ".mpg", ".mpeg", ".m4v",
-            ".ts", ".m2ts", ".mts", ".vob", ".3gp", ".3g2", ".ogv", ".rm", ".rmvb", ".asf",
-            ".divx", ".f4v", ".mxf", ".gif", ".webp"
-        };
-
-        private static readonly HashSet<string> AudioExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".aac", ".m4a", ".wma", ".alac",
-            ".ape", ".ac3", ".eac3", ".dts", ".aiff", ".aif", ".mka", ".wv", ".mpc", ".amr",
-            ".caf", ".spx", ".mid", ".midi", ".mp2", ".ra", ".tta", ".tak"
-        };
+        private static readonly HashSet<string> VideoExts = QuickLookControl.VideoExts;
+        private static readonly HashSet<string> AudioExts = QuickLookControl.AudioExts;
+        private static readonly HashSet<string> ImageExts = QuickLookControl.ImageExts;
 
         private static readonly HashSet<string> SubExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -139,6 +129,13 @@ namespace YaytsePlayer
         private readonly List<PlaylistEntry> _playlist = new List<PlaylistEntry>();
         private int _playlistIndex = -1;
         private double _pendingStartSeek = 0;
+
+        // Photo viewer state (Filmstrip, Edit, Resize, Print, Recycle Bin)
+        private bool _isPhotoMode = false;
+        private string _photoPath = "";
+        private readonly List<string> _photoList = new List<string>();
+        private int _photoIndex = -1;
+        private long _photoVersion = 1;
 
         private bool _webReady = false;
         private bool _mpvReady = false;
@@ -463,6 +460,7 @@ namespace YaytsePlayer
                 QuickLookControl.SyncAutoStart(true, Application.ExecutablePath);
                 QuickLookControl.EnsureDaemonRunning(Application.ExecutablePath);
             }
+            ThreadPool.QueueUserWorkItem(delegate { PhotoTools.EnsureImageAssociationsIfInstalled(Application.ExecutablePath); });
         }
 
         private void StartHistogramThread()
@@ -637,6 +635,10 @@ namespace YaytsePlayer
                     CoreWebView2HostResourceAccessKind.Allow
                 );
 
+                // Zero-lock local photo & thumbnail provider for WebView2 Photo Mode & Filmstrip
+                core.AddWebResourceRequestedFilter("https://media.yaytseplayer/*", CoreWebView2WebResourceContext.All);
+                core.WebResourceRequested += WebView_WebResourceRequested;
+
                 core.WebMessageReceived += WebView_WebMessageReceived;
                 core.NavigationCompleted += delegate
                 {
@@ -674,6 +676,97 @@ namespace YaytsePlayer
             try { if (_overlay != null && !_overlay.IsDisposed) _overlay.Close(); } catch { }
         }
 
+        private void WebView_WebResourceRequested(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+        {
+            try
+            {
+                var uri = new Uri(e.Request.Uri);
+                var query = uri.Query ?? "";
+                string encodedPath = "";
+                foreach (var part in query.TrimStart('?').Split('&'))
+                {
+                    if (part.StartsWith("p=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        encodedPath = part.Substring(2);
+                        break;
+                    }
+                }
+                string filePath = Uri.UnescapeDataString(encodedPath ?? "");
+                bool isThumb = uri.AbsolutePath.Equals("/thumb", StringComparison.OrdinalIgnoreCase);
+
+                if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                {
+                    e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                    return;
+                }
+
+                if (isThumb)
+                {
+                    var deferral = e.GetDeferral();
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        byte[] bytes = null;
+                        string mime = "image/jpeg";
+                        try { bytes = PhotoTools.GetThumbnailBytes(filePath, out mime); } catch { }
+                        try
+                        {
+                            if (!IsDisposed && IsHandleCreated)
+                            {
+                                BeginInvoke((Action)delegate
+                                {
+                                    try
+                                    {
+                                        if (_webView != null && _webView.CoreWebView2 != null && bytes != null && bytes.Length > 0)
+                                        {
+                                            var ms = new MemoryStream(bytes);
+                                            e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
+                                                ms, 200, "OK",
+                                                "Content-Type: " + mime + "\r\nCache-Control: max-age=60\r\nAccess-Control-Allow-Origin: *"
+                                            );
+                                        }
+                                        else if (_webView != null && _webView.CoreWebView2 != null)
+                                        {
+                                            e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                                        }
+                                    }
+                                    catch { }
+                                    finally { try { deferral.Complete(); } catch { } }
+                                });
+                            }
+                            else { try { deferral.Complete(); } catch { } }
+                        }
+                        catch { try { deferral.Complete(); } catch { } }
+                    });
+                }
+                else
+                {
+                    string mime;
+                    var bytes = PhotoTools.GetImageResponseBytes(filePath, out mime);
+                    if (bytes != null && bytes.Length > 0)
+                    {
+                        var ms = new MemoryStream(bytes);
+                        e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(
+                            ms, 200, "OK",
+                            "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *"
+                        );
+                    }
+                    else
+                    {
+                        e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: *");
+                    }
+                }
+            }
+            catch
+            {
+                try
+                {
+                    if (_webView != null && _webView.CoreWebView2 != null)
+                        e.Response = _webView.CoreWebView2.Environment.CreateWebResourceResponse(null, 500, "Error", "Access-Control-Allow-Origin: *");
+                }
+                catch { }
+            }
+        }
+
         private void DisposeWebViewSafe()
         {
             try { if (_webView != null) _webView.Dispose(); } catch { }
@@ -706,7 +799,46 @@ namespace YaytsePlayer
             if (ctrl)
             {
                 if (key == Keys.O) { ShowOpenFileDialog(false); return true; }
+                if (_isPhotoMode)
+                {
+                    if (key == Keys.P) { PostJson(new { type = "photoAction", action = "print" }); return true; }
+                    if (key == Keys.S) { PostJson(new { type = "photoAction", action = "saveEdit" }); return true; }
+                    if (key == Keys.D0 || key == Keys.NumPad0) { PostJson(new { type = "photoAction", action = "fit" }); return true; }
+                    return false;
+                }
                 if (key == Keys.D0 || key == Keys.NumPad0) { _mpv.ResetTransform(true); return true; }
+                return false;
+            }
+
+            if (_isPhotoMode)
+            {
+                switch (key)
+                {
+                    case Keys.Left: StepPhoto(-1); return true;
+                    case Keys.Right: StepPhoto(1); return true;
+                    case Keys.Delete: DeleteCurrentPhoto(); return true;
+                    case Keys.E: PostJson(new { type = "photoAction", action = "toggleEdit" }); return true;
+                    case Keys.L: PostJson(new { type = "photoAction", action = "toggleFilmstrip" }); return true;
+                    case Keys.R: PostJson(new { type = "photoAction", action = "rotate", deg = shift ? -90 : 90 }); return true;
+                    case Keys.H: PostJson(new { type = "photoAction", action = "flipH" }); return true;
+                    case Keys.V: PostJson(new { type = "photoAction", action = "flipV" }); return true;
+                    case Keys.D1:
+                    case Keys.NumPad1: PostJson(new { type = "photoAction", action = "toggleActual" }); return true;
+                    case Keys.D0:
+                    case Keys.NumPad0: PostJson(new { type = "photoAction", action = "fit" }); return true;
+                    case Keys.Oemplus:
+                    case Keys.Add: PostJson(new { type = "photoAction", action = "zoom", factor = 1.25 }); return true;
+                    case Keys.OemMinus:
+                    case Keys.Subtract: PostJson(new { type = "photoAction", action = "zoom", factor = 0.8 }); return true;
+                    case Keys.I: PostJson(new { type = "toggleInfo" }); return true;
+                    case Keys.F:
+                    case Keys.F11: ToggleFullscreen(); return true;
+                    case Keys.T: ToggleAlwaysOnTop(); return true;
+                    case Keys.Escape:
+                        if (_isFullscreen) { ToggleFullscreen(); return true; }
+                        PostJson(new { type = "escape" });
+                        return true;
+                }
                 return false;
             }
 
@@ -812,10 +944,300 @@ namespace YaytsePlayer
 
         private static bool IsSubtitleFile(string path) { return SubExts.Contains(Path.GetExtension(path) ?? ""); }
         private static bool IsAudioOnlyExt(string path) { return AudioExts.Contains(Path.GetExtension(path) ?? ""); }
+        private static bool IsImageExt(string path) { return ImageExts.Contains(Path.GetExtension(path) ?? ""); }
         private static bool IsKnownMedia(string path)
         {
             var ext = Path.GetExtension(path) ?? "";
-            return VideoExts.Contains(ext) || AudioExts.Contains(ext);
+            return VideoExts.Contains(ext) || AudioExts.Contains(ext) || ImageExts.Contains(ext);
+        }
+
+        private void OpenPhotoFiles(string firstPath, List<string> explicitList)
+        {
+            if (string.IsNullOrEmpty(firstPath) || !File.Exists(firstPath)) return;
+
+            // Stop video/audio cleanly so nothing plays behind the photo and no handles stay locked
+            if (_mpvReady && !_mpv.IsIdle)
+            {
+                SaveCurrentPosition(false);
+                _mpv.Stop();
+            }
+            if (_audioSpectrumActive)
+            {
+                _audioSpectrumActive = false;
+                _spectrum.Stop();
+            }
+            if (_videoIcon != null && Icon != _videoIcon) Icon = _videoIcon;
+
+            // Restore normal window size if we came from compact audio mode
+            if (_isCompactAudio && !_isFullscreen)
+            {
+                _isCompactAudio = false;
+                _wasAudioOnly = false;
+                Size = _savedVideoSize;
+                SyncOverlayBounds(true);
+            }
+
+            _photoList.Clear();
+            if (explicitList != null && explicitList.Count > 1)
+            {
+                foreach (var f in explicitList)
+                    if (File.Exists(f) && IsImageExt(f)) _photoList.Add(f);
+            }
+            else
+            {
+                try
+                {
+                    var dir = Path.GetDirectoryName(firstPath);
+                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                    {
+                        var siblings = Directory.GetFiles(dir)
+                            .Where(IsImageExt)
+                            .OrderBy(f => f, NaturalStringComparer.Instance);
+                        _photoList.AddRange(siblings);
+                    }
+                }
+                catch { }
+            }
+
+            _photoIndex = _photoList.FindIndex(f => string.Equals(f, firstPath, StringComparison.OrdinalIgnoreCase));
+            if (_photoIndex < 0)
+            {
+                _photoList.Insert(0, firstPath);
+                _photoIndex = 0;
+            }
+
+            _isPhotoMode = true;
+            SelectPhotoIndex(_photoIndex);
+        }
+
+        private void ExitPhotoMode(bool notifyUi)
+        {
+            if (!_isPhotoMode) return;
+            _isPhotoMode = false;
+            _photoPath = "";
+            _photoList.Clear();
+            _photoIndex = -1;
+            if (notifyUi) PushPhotoState();
+        }
+
+        private void SelectPhotoIndex(int idx)
+        {
+            if (!_isPhotoMode || _photoList.Count == 0) return;
+            if (idx < 0) idx = _photoList.Count - 1;
+            if (idx >= _photoList.Count) idx = 0;
+            _photoIndex = idx;
+            _photoPath = _photoList[idx];
+            if (!File.Exists(_photoPath))
+            {
+                _photoList.RemoveAt(idx);
+                if (_photoList.Count == 0)
+                {
+                    ExitPhotoMode(true);
+                    Text = "ЯйцеПлеер";
+                    QueueUiPush();
+                    return;
+                }
+                SelectPhotoIndex(Math.Min(idx, _photoList.Count - 1));
+                return;
+            }
+            Text = Path.GetFileName(_photoPath) + " — ЯйцеПлеер";
+            PushPhotoState();
+        }
+
+        private void StepPhoto(int delta)
+        {
+            if (!_isPhotoMode || _photoList.Count <= 1) return;
+            SelectPhotoIndex(_photoIndex + delta);
+        }
+
+        private void DeleteCurrentPhoto()
+        {
+            if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath) || !File.Exists(_photoPath)) return;
+            string victim = _photoPath;
+            int idx = _photoIndex;
+            if (PhotoTools.MoveToRecycleBin(victim))
+            {
+                if (idx >= 0 && idx < _photoList.Count) _photoList.RemoveAt(idx);
+                SendToast(_settings.lang == "en" ? "Moved to Recycle Bin" : "Перемещено в корзину");
+                if (_photoList.Count == 0)
+                {
+                    ExitPhotoMode(true);
+                    Text = "ЯйцеПлеер";
+                    QueueUiPush();
+                }
+                else
+                {
+                    SelectPhotoIndex(Math.Min(idx, _photoList.Count - 1));
+                }
+            }
+            else
+            {
+                SendToast(_settings.lang == "en" ? "Failed to delete file" : "Не удалось удалить файл");
+            }
+        }
+
+        private static byte[] DecodeDataUrl(string dataUrl)
+        {
+            if (string.IsNullOrWhiteSpace(dataUrl)) return null;
+            int comma = dataUrl.IndexOf(',');
+            string b64 = comma >= 0 ? dataUrl.Substring(comma + 1) : dataUrl;
+            try { return Convert.FromBase64String(b64); } catch { return null; }
+        }
+
+        private void HandlePhotoPrint(string fallbackDataUrl)
+        {
+            if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath)) return;
+            var fallback = DecodeDataUrl(fallbackDataUrl);
+            PhotoTools.PrintImage(DialogOwner(), _photoPath, fallback);
+        }
+
+        private void HandlePhotoResize(int w, int h, string format, int quality, bool overwrite, string fallbackDataUrl)
+        {
+            if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath) || !File.Exists(_photoPath)) return;
+            string dst = _photoPath;
+            string fmt = string.IsNullOrWhiteSpace(format) ? (Path.GetExtension(_photoPath) ?? ".png").TrimStart('.').ToLowerInvariant() : format.ToLowerInvariant();
+            if (fmt == "jpeg") fmt = "jpg";
+
+            if (!overwrite)
+            {
+                using (var dlg = new SaveFileDialog())
+                {
+                    dlg.Title = _settings.lang == "en" ? "Save resized image" : "Сохранить изменённое изображение";
+                    dlg.InitialDirectory = Path.GetDirectoryName(_photoPath);
+                    string stem = Path.GetFileNameWithoutExtension(_photoPath);
+                    dlg.FileName = stem + "_" + w + "x" + h + "." + fmt;
+                    dlg.Filter = "JPEG|*.jpg;*.jpeg|PNG|*.png|BMP|*.bmp|Все файлы (*.*)|*.*";
+                    dlg.FilterIndex = fmt == "png" ? 2 : (fmt == "bmp" ? 3 : 1);
+                    if (dlg.ShowDialog(DialogOwner()) != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName))
+                        return;
+                    dst = dlg.FileName;
+                    fmt = (Path.GetExtension(dst) ?? ("." + fmt)).TrimStart('.').ToLowerInvariant();
+                }
+            }
+
+            var fallback = DecodeDataUrl(fallbackDataUrl);
+            bool ok = PhotoTools.ResizeAndSave(_photoPath, dst, w, h, fmt, quality, fallback);
+            if (!ok)
+            {
+                SendToast(_settings.lang == "en" ? "Failed to resize image" : "Не удалось изменить размер");
+                return;
+            }
+
+            _photoVersion++;
+            if (overwrite)
+            {
+                PushPhotoState();
+                SendToast((_settings.lang == "en" ? "Resized: " : "Размер изменён: ") + w + "×" + h);
+            }
+            else
+            {
+                if (string.Equals(Path.GetDirectoryName(dst), Path.GetDirectoryName(_photoPath), StringComparison.OrdinalIgnoreCase)
+                    && IsImageExt(dst)
+                    && !_photoList.Any(x => string.Equals(x, dst, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _photoList.Insert(Math.Min(_photoList.Count, _photoIndex + 1), dst);
+                    PushPhotoState();
+                }
+                SendToast((_settings.lang == "en" ? "Saved: " : "Сохранено: ") + Path.GetFileName(dst));
+            }
+        }
+
+        private void HandlePhotoSaveEdit(string dataUrl, string format, int quality, bool overwrite)
+        {
+            if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath)) return;
+            var rawBytes = DecodeDataUrl(dataUrl);
+            if (rawBytes == null || rawBytes.Length == 0)
+            {
+                SendToast(_settings.lang == "en" ? "Failed to export image" : "Не удалось сохранить изображение");
+                return;
+            }
+
+            string fmt = string.IsNullOrWhiteSpace(format) ? (Path.GetExtension(_photoPath) ?? ".png").TrimStart('.').ToLowerInvariant() : format.ToLowerInvariant();
+            if (fmt == "jpeg" || fmt == "jfif" || fmt == "jpe") fmt = "jpg";
+            if (fmt != "jpg" && fmt != "png" && fmt != "webp" && fmt != "bmp") fmt = "png";
+
+            string dst = _photoPath;
+            if (!overwrite)
+            {
+                using (var dlg = new SaveFileDialog())
+                {
+                    dlg.Title = _settings.lang == "en" ? "Save edited copy" : "Сохранить копию изображения";
+                    dlg.InitialDirectory = Path.GetDirectoryName(_photoPath);
+                    string stem = Path.GetFileNameWithoutExtension(_photoPath);
+                    dlg.FileName = stem + "_edited." + fmt;
+                    dlg.Filter = "PNG|*.png|JPEG|*.jpg;*.jpeg|WebP|*.webp|BMP|*.bmp";
+                    dlg.FilterIndex = fmt == "jpg" ? 2 : (fmt == "webp" ? 3 : (fmt == "bmp" ? 4 : 1));
+                    if (dlg.ShowDialog(DialogOwner()) != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.FileName))
+                        return;
+                    dst = dlg.FileName;
+                    fmt = (Path.GetExtension(dst) ?? ("." + fmt)).TrimStart('.').ToLowerInvariant();
+                }
+            }
+
+            bool ok = PhotoTools.SaveDataUrlOrBytesAtomic(rawBytes, dst, fmt, quality > 0 ? quality : 92);
+            if (!ok)
+            {
+                SendToast(_settings.lang == "en" ? "Failed to save image" : "Не удалось сохранить файл");
+                return;
+            }
+
+            _photoVersion++;
+            if (overwrite)
+            {
+                PushPhotoState();
+                PostJson(new { type = "photoAction", action = "editSaved" });
+                SendToast(_settings.lang == "en" ? "Changes saved" : "Изменения сохранены");
+            }
+            else
+            {
+                if (string.Equals(Path.GetDirectoryName(dst), Path.GetDirectoryName(_photoPath), StringComparison.OrdinalIgnoreCase)
+                    && IsImageExt(dst)
+                    && !_photoList.Any(x => string.Equals(x, dst, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _photoList.Insert(Math.Min(_photoList.Count, _photoIndex + 1), dst);
+                }
+                PushPhotoState();
+                PostJson(new { type = "photoAction", action = "editSaved" });
+                SendToast((_settings.lang == "en" ? "Saved copy: " : "Копия сохранена: ") + Path.GetFileName(dst));
+            }
+        }
+
+        private void PushPhotoState()
+        {
+            if (!_webReady || IsDisposed) return;
+            if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath))
+            {
+                PostJson(new { type = "photo", active = false });
+                return;
+            }
+
+            var meta = PhotoTools.GetImageMeta(_photoPath);
+            string verStr = _photoVersion.ToString(CultureInfo.InvariantCulture);
+            var listPayload = _photoList.Select(p => new
+            {
+                path = p,
+                name = Path.GetFileName(p),
+                thumbUrl = "https://media.yaytseplayer/thumb?p=" + Uri.EscapeDataString(p) + "&v=" + verStr
+            }).ToArray();
+
+            PostJson(new
+            {
+                type = "photo",
+                active = true,
+                index = _photoIndex,
+                list = listPayload,
+                current = new
+                {
+                    path = meta.path,
+                    name = meta.name,
+                    format = meta.format,
+                    width = meta.width,
+                    height = meta.height,
+                    fileSize = meta.fileSize,
+                    pixelFormat = meta.pixelFormat,
+                    imgUrl = "https://media.yaytseplayer/img?p=" + Uri.EscapeDataString(_photoPath) + "&v=" + verStr
+                }
+            });
         }
 
         private void OpenPaths(IEnumerable<string> rawPaths, bool replacePlaylist)
@@ -852,6 +1274,17 @@ namespace YaytsePlayer
             }
 
             if (files.Count == 0) return;
+
+            // If user opened image(s), enter full Photo Mode (with Filmstrip, 1:1 Actual Size, Edit, Resize, Print, Recycle Bin!)
+            if (replacePlaylist && IsImageExt(files[0]))
+            {
+                OpenPhotoFiles(files[0], files);
+                return;
+            }
+            if (_isPhotoMode && replacePlaylist)
+            {
+                ExitPhotoMode(true);
+            }
 
             if (replacePlaylist)
             {
@@ -943,11 +1376,12 @@ namespace YaytsePlayer
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = _settings.lang == "en" ? "Open media files" : "Открыть видео или аудио";
+                dlg.Title = _settings.lang == "en" ? "Open media files" : "Открыть видео, аудио или фото";
                 dlg.Multiselect = true;
                 dlg.Filter =
-                    "Все медиафайлы|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka|" +
+                    "Все медиафайлы|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka;*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.avif;*.svg|" +
                     "Видео|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.rmvb;*.asf;*.mxf|" +
+                    "Изображения|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.jfif;*.avif;*.svg|" +
                     "Аудио|*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka;*.wv;*.mpc|" +
                     "Все файлы (*.*)|*.*";
                 if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && dlg.FileNames.Length > 0)
@@ -1285,6 +1719,35 @@ namespace YaytsePlayer
                         _histogramOpen = ToBool(msg, "open");
                         if (_histogramOpen) _histWake.Set();
                         break;
+                    case "photoSelect":
+                        SelectPhotoIndex(ToInt(msg, "index"));
+                        break;
+                    case "photoStep":
+                        StepPhoto(ToInt(msg, "delta"));
+                        break;
+                    case "photoDelete":
+                        BeginInvoke((Action)delegate { DeleteCurrentPhoto(); });
+                        break;
+                    case "photoPrint":
+                        var printUrl = ToStr(msg, "dataUrl");
+                        BeginInvoke((Action)delegate { HandlePhotoPrint(printUrl); });
+                        break;
+                    case "photoResize":
+                        int rw = ToInt(msg, "width");
+                        int rh = ToInt(msg, "height");
+                        string rfmt = ToStr(msg, "format");
+                        int rqual = ToInt(msg, "quality");
+                        bool rov = ToBool(msg, "overwrite");
+                        string rsrc = ToStr(msg, "sourceDataUrl");
+                        BeginInvoke((Action)delegate { HandlePhotoResize(rw, rh, rfmt, rqual, rov, rsrc); });
+                        break;
+                    case "photoSaveEdit":
+                        string edUrl = ToStr(msg, "dataUrl");
+                        string edFmt = ToStr(msg, "format");
+                        int edQual = ToInt(msg, "quality");
+                        bool edOv = ToBool(msg, "overwrite");
+                        BeginInvoke((Action)delegate { HandlePhotoSaveEdit(edUrl, edFmt, edQual, edOv); });
+                        break;
                     case "openReleases":
                         BeginInvoke((Action)delegate
                         {
@@ -1332,6 +1795,9 @@ namespace YaytsePlayer
                     QuickLookControl.SyncAutoStart(_settings.quickLook, Application.ExecutablePath);
                     if (_settings.quickLook) QuickLookControl.EnsureDaemonRunning(Application.ExecutablePath);
                     else QuickLookControl.StopDaemon();
+                    break;
+                case "filmstripOpen":
+                    _settings.filmstripOpen = Convert.ToBoolean(val);
                     break;
                 case "loopMode":
                     var lm = Convert.ToString(val);
@@ -1482,6 +1948,7 @@ namespace YaytsePlayer
                 state = _mpvReady ? _mpv.GetSnapshot() : new MpvStateSnapshot(),
                 fullscreen = _isFullscreen
             });
+            if (_isPhotoMode) PushPhotoState();
         }
 
         private void PushSettings()

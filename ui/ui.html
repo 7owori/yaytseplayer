@@ -710,6 +710,197 @@ body.audioMode.singleItem #nextBtn{display:none!important}
   #shotBtn,#shotsDirBtn{width:0;opacity:0;pointer-events:none}
   .timeLbl{min-width:38px;font-size:10.5px}
 }
+
+/* ===== Photo Viewer Mode (Filmstrip, 1:1 Actual Size, Edit Crop/Straighten, Resize, Print, Recycle Bin) ===== */
+body.photoMode #homeView,
+body.photoMode #audioView,
+body.photoMode #videoHitLayer,
+body.photoMode #bottomScrim,
+body.photoMode #controls{display:none!important}
+body.photoMode #controlsWrap{opacity:1!important;transform:none!important;pointer-events:auto!important}
+body.photoMode #photoBar{display:flex}
+body.photoMode.photoEditOpen #controlsWrap{right:324px}
+body.photoMode.photoEditOpen #photoView{right:312px}
+
+#photoView{
+  position:fixed;inset:0;z-index:4;background:var(--bg);
+  display:flex;align-items:center;justify-content:center;
+  overflow:hidden;user-select:none;transition:right .24s cubic-bezier(.22,1,.36,1);
+}
+#photoView.canPan{cursor:grab}
+#photoView.panning{cursor:grabbing}
+#photoImg{
+  position:absolute;left:50%;top:50%;max-width:none;max-height:none;
+  transform-origin:center center;pointer-events:none;will-change:transform;
+}
+#photoImg.pixelated{image-rendering:pixelated}
+#editCanvasWrap{
+  position:relative;display:none;align-items:center;justify-content:center;
+}
+body.photoEditOpen #photoImg{display:none}
+body.photoEditOpen #editCanvasWrap{display:flex;margin-bottom:58px}
+#editPreviewCanvas{display:block;border-radius:4px;background:#0d0d0d}
+#cropOverlay{position:absolute;inset:0;overflow:visible;pointer-events:auto;touch-action:none}
+#cropMaskWrap{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:4px}
+#cropScrim{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.62)}
+#cropBox{
+  position:absolute;border:1.5px solid #fff;
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.35);
+  cursor:move;
+}
+.cropGridH,.cropGridV{position:absolute;background:rgba(255,255,255,.32);pointer-events:none}
+.cropGridH{left:0;right:0;height:1px}
+.cropGridV{top:0;bottom:0;width:1px}
+.cropHandle{
+  position:absolute;width:14px;height:14px;border-radius:999px;
+  background:#fff;border:2px solid #161616;box-shadow:0 1px 4px rgba(0,0,0,.6);
+  transform:translate(-50%,-50%);
+}
+.cropHandle[data-h="nw"]{left:0;top:0;cursor:nwse-resize}
+.cropHandle[data-h="n"]{left:50%;top:0;cursor:ns-resize}
+.cropHandle[data-h="ne"]{left:100%;top:0;cursor:nesw-resize}
+.cropHandle[data-h="e"]{left:100%;top:50%;cursor:ew-resize}
+.cropHandle[data-h="se"]{left:100%;top:100%;cursor:nwse-resize}
+.cropHandle[data-h="s"]{left:50%;top:100%;cursor:ns-resize}
+.cropHandle[data-h="sw"]{left:0;top:100%;cursor:nesw-resize}
+.cropHandle[data-h="w"]{left:0;top:50%;cursor:ew-resize}
+
+.photoSideNav{
+  position:absolute;top:50%;transform:translateY(-50%);z-index:8;
+  width:38px;height:56px;border-radius:14px;display:grid;place-items:center;
+  background:var(--barBg);box-shadow:var(--shadow),var(--edge);color:var(--title);
+  opacity:0;transition:opacity .18s ease,background .12s;
+}
+#photoView:hover .photoSideNav:not([hidden]){opacity:.86}
+.photoSideNav:hover{opacity:1!important;background:var(--hover)}
+#photoPrevNav{left:14px}
+#photoNextNav{right:14px}
+body.photoEditOpen .photoSideNav{display:none}
+
+/* Filmstrip (Плёнка) right above bottom photo bar */
+#filmstripWrap{
+  display:none;width:fit-content;max-width:100%;margin:0 auto 8px;padding:6px 8px;border-radius:16px;
+  background:var(--barBg);box-shadow:var(--shadow),var(--edge);
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;
+}
+::selection{background:var(--monoFill);color:var(--monoOnFill)}
+body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){display:block}
+#filmstripTrack{
+  display:flex;align-items:center;gap:6px;min-width:max-content;margin:0 auto;
+}
+.fthumb{
+  position:relative;flex:none;width:54px;height:40px;border-radius:8px;overflow:hidden;
+  background:var(--well);opacity:.56;cursor:pointer;
+  transition:opacity .14s,transform .14s,box-shadow .14s;
+}
+.fthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.fthumb:hover{opacity:.88;transform:translateY(-1px)}
+.fthumb.active{opacity:1;box-shadow:0 0 0 2px var(--monoFill);transform:scale(1.05)}
+
+/* Sleek Monochrome Photo Bottom Bar */
+#photoBar{
+  display:none;align-items:center;justify-content:space-between;gap:8px;
+  background:var(--barBg);border-radius:20px;box-shadow:var(--shadow),var(--edge);
+  padding:8px 12px;
+}
+.photoCounter{
+  font:500 12px/1 var(--mono);color:var(--muted);padding:0 6px;white-space:nowrap;
+}
+.pTextBtn{
+  height:28px;padding:0 9px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;
+  font:500 12px/1 var(--mono);color:var(--ink);white-space:nowrap;
+  transition:background .12s,color .12s;
+}
+.pTextBtn:hover{background:var(--hover);color:var(--title)}
+.pTextBtn.on{background:var(--monoFill);color:var(--monoOnFill);font-weight:600}
+
+/* Right Sliding Edit Drawer (Crop / Straighten / Rotate / Aspect — Windows Photos Monochrome Style!) */
+#photoEditDrawer{
+  position:fixed;top:12px;right:12px;bottom:12px;width:300px;z-index:34;
+  display:flex;flex-direction:column;border-radius:20px;
+  background:var(--drawerBg);box-shadow:var(--shadow),var(--edge);
+  opacity:0;pointer-events:none;transform:translateX(26px) scale(.985);
+  transition:opacity .22s ease,transform .24s cubic-bezier(.22,1,.36,1);
+}
+#photoEditDrawer.open{opacity:1;pointer-events:auto;transform:translateX(0) scale(1)}
+.peHead{
+  display:flex;align-items:center;justify-content:space-between;padding:12px 14px 10px;
+  border-bottom:1px solid var(--line);
+}
+.peHead b{font:600 14px var(--sans);color:var(--title)}
+.peBody{flex:1;min-height:0;overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:14px}
+.peSecTop{display:flex;align-items:center;justify-content:space-between;font:500 13px var(--sans);color:var(--ink);margin-bottom:6px}
+.peSecTop span:last-child{font:500 12px var(--mono);color:var(--muted)}
+#edStraighten{
+  width:100%;height:4px;-webkit-appearance:none;appearance:none;border-radius:999px;
+  background:var(--trackBg);outline:none;cursor:pointer;
+}
+#edStraighten::-webkit-slider-thumb{
+  -webkit-appearance:none;width:14px;height:14px;border-radius:50%;
+  background:var(--monoFill);border:2px solid var(--bg);box-shadow:0 0 0 1px var(--monoEdge);
+}
+.peTicks{display:flex;justify-content:space-between;padding:4px 6px 0;color:var(--dim);font-size:9px;opacity:.65}
+.peRotRow{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.peRotBtn{
+  height:36px;border-radius:11px;display:grid;place-items:center;
+  background:var(--well);box-shadow:var(--edge);color:var(--ink);
+  transition:background .12s,color .12s;
+}
+.peRotBtn:hover{background:var(--hover);color:var(--title)}
+.peRotBtn.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1.2px var(--monoEdge)}
+.peRotBtn svg{width:17px;height:17px}
+.peRatioGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.peRatioBtn{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
+  padding:8px 4px;border-radius:11px;background:transparent;color:var(--muted);
+  font:500 10.5px/1.1 var(--sans);transition:background .12s,color .12s,box-shadow .12s;
+}
+.peRatioBtn:hover{background:var(--hover);color:var(--title)}
+.peRatioBtn.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1.2px var(--monoFill)}
+.peRatioBox{border:1.5px solid currentColor;border-radius:3px;display:block}
+.peFoot{
+  padding:10px 12px 12px;border-top:1px solid var(--line);
+  display:flex;flex-direction:column;gap:7px;
+}
+.peFootRow{display:flex;gap:6px}
+.peFootRow .act{flex:1;height:34px;padding:0 10px;font-size:12.5px}
+
+/* Monochrome Resize Image Modal */
+#resizeModalBackdrop{
+  position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.56);
+  display:flex;align-items:center;justify-content:center;padding:18px;
+}
+#resizeModalBackdrop[hidden]{display:none}
+#resizeModal{
+  width:100%;max-width:390px;border-radius:20px;padding:16px 18px;
+  background:var(--pop);box-shadow:var(--shadow),var(--edge);
+  display:flex;flex-direction:column;gap:12px;animation:popMenu .16s ease;
+}
+#resizeModal h3{font:600 15px var(--sans);color:var(--title);margin:0}
+.rzSub{font:12px var(--mono);color:var(--muted);margin-top:-6px}
+.rzPair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rzField{display:flex;flex-direction:column;gap:5px}
+.rzField label{font:500 11.5px var(--sans);color:var(--muted)}
+.rzInput{
+  width:100%;height:34px;padding:0 11px;border-radius:10px;border:0;outline:0;
+  background:var(--well);box-shadow:var(--edge);
+  font:600 13px var(--mono);color:var(--title);user-select:text;-webkit-user-select:text;
+}
+.rzInput:focus{box-shadow:inset 0 0 0 1.5px var(--monoFill)}
+.rzQuick{display:flex;gap:6px}
+.rzQuick button{flex:1;height:28px;border-radius:999px;background:var(--well);box-shadow:var(--edge);font:500 11.5px var(--mono);color:var(--ink)}
+.rzQuick button:hover{background:var(--hover);color:var(--title)}
+.rzRow{display:flex;align-items:center;justify-content:space-between;gap:10px;font:13px var(--sans);color:var(--ink)}
+.rzQualRow{display:flex;align-items:center;gap:10px}
+.rzQualRow input{flex:1;height:4px;-webkit-appearance:none;appearance:none;border-radius:999px;background:var(--trackBg);outline:none}
+.rzQualRow input::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:var(--monoFill)}
+.rzBtns{display:flex;gap:7px;margin-top:4px}
+.rzBtns .act{flex:1;height:35px;padding:0 10px;font-size:12.5px}
+
+@media (max-width:740px){
+  #photoBar .photoCounter{display:none}
+  #pZoomOut,#pZoomIn{display:none}
+}
 </style>
 </head>
 <body>
@@ -797,6 +988,127 @@ body.audioMode.singleItem #nextBtn{display:none!important}
   <div id="audioSub">—</div>
   <canvas id="vizCanvas" width="440" height="68"></canvas>
   <div id="audioSpeedPill" hidden>1,0×</div>
+</div>
+
+<!-- Full-Window Monochrome Photo Viewer Stage -->
+<div id="photoView" hidden>
+  <img id="photoImg" alt="" draggable="false">
+  <div id="editCanvasWrap">
+    <canvas id="editPreviewCanvas"></canvas>
+    <div id="cropMaskWrap"><div id="cropScrim"></div></div>
+    <div id="cropOverlay">
+      <div id="cropBox">
+        <div class="cropGridH" style="top:33.33%"></div>
+        <div class="cropGridH" style="top:66.66%"></div>
+        <div class="cropGridV" style="left:33.33%"></div>
+        <div class="cropGridV" style="left:66.66%"></div>
+        <div class="cropHandle" data-h="nw"></div>
+        <div class="cropHandle" data-h="n"></div>
+        <div class="cropHandle" data-h="ne"></div>
+        <div class="cropHandle" data-h="e"></div>
+        <div class="cropHandle" data-h="se"></div>
+        <div class="cropHandle" data-h="s"></div>
+        <div class="cropHandle" data-h="sw"></div>
+        <div class="cropHandle" data-h="w"></div>
+      </div>
+    </div>
+  </div>
+  <button class="photoSideNav" id="photoPrevNav" onclick="send('photoStep',{delta:-1})" title="Предыдущее фото (←)" hidden>
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>
+  </button>
+  <button class="photoSideNav" id="photoNextNav" onclick="send('photoStep',{delta:1})" title="Следующее фото (→)" hidden>
+    <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 4.5L13 10l-5.5 5.5"/></svg>
+  </button>
+</div>
+
+<!-- Right Sliding Edit Drawer (Crop / Straighten / Rotate / Flip) -->
+<aside id="photoEditDrawer">
+  <div class="peHead">
+    <b data-i18n="editPhoto">Изменить</b>
+    <button class="link" onclick="closePhotoEdit()" data-i18n="cancel">Отмена</button>
+  </div>
+  <div class="peBody">
+    <div>
+      <div class="peSecTop"><span data-i18n="straighten">Выровнять</span><span id="edDegVal">0°</span></div>
+      <input id="edStraighten" type="range" min="-45" max="45" step="0.5" value="0" title="Двойной клик — сброс на 0°">
+      <div class="peTicks"><span>−45°</span><span>−22°</span><span>0°</span><span>+22°</span><span>+45°</span></div>
+    </div>
+    <div>
+      <div class="peSecTop"><span data-i18n="rotateTitle">Повернуть</span></div>
+      <div class="peRotRow">
+        <button class="peRotBtn" id="edRotL" onclick="editRotate(-90)" title="Повернуть влево −90°">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 6.5A5.5 5.5 0 1 1 4 11"/><path d="M3 4v3.2h3.2"/></svg>
+        </button>
+        <button class="peRotBtn" id="edRotR" onclick="editRotate(90)" title="Повернуть вправо +90°">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A5.5 5.5 0 1 0 14 11"/><path d="M15 4v3.2h-3.2"/></svg>
+        </button>
+        <button class="peRotBtn" id="edFlipH" onclick="editFlip('h')" title="Отразить по горизонтали">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2.5v13" stroke-dasharray="2 2"/><path d="M6.5 5.5L3 9l3.5 3.5Z" fill="currentColor"/><path d="M11.5 5.5L15 9l-3.5 3.5Z"/></svg>
+        </button>
+        <button class="peRotBtn" id="edFlipV" onclick="editFlip('v')" title="Отразить по вертикали">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9h13" stroke-dasharray="2 2"/><path d="M5.5 6.5L9 3l3.5 3.5Z" fill="currentColor"/><path d="M5.5 11.5L9 15l3.5-3.5Z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div>
+      <div class="peSecTop"><span data-i18n="proportions">Пропорции</span></div>
+      <div class="peRatioGrid" id="peRatioGrid"></div>
+    </div>
+  </div>
+  <div class="peFoot">
+    <div class="peFootRow">
+      <button class="act" onclick="resetPhotoEdit()" data-i18n="reset">Сбросить</button>
+      <button class="act" onclick="savePhotoEdit(false)" data-i18n="saveCopy">Копия…</button>
+    </div>
+    <button class="act primary" style="height:36px;width:100%" onclick="savePhotoEdit(true)" data-i18n="save">Сохранить</button>
+  </div>
+</aside>
+
+<!-- Resize Image Modal (Изменение размера изображения) -->
+<div id="resizeModalBackdrop" hidden onclick="if(event.target===this)closeResizeModal()">
+  <div id="resizeModal">
+    <h3 data-i18n="resizeTitle">Изменение размера изображения</h3>
+    <div class="rzSub" id="rzOrigInfo">—</div>
+    <div class="rzPair">
+      <div class="rzField">
+        <label for="rzW" data-i18n="widthPx">Ширина (px)</label>
+        <input class="rzInput" id="rzW" type="number" min="1" max="16384">
+      </div>
+      <div class="rzField">
+        <label for="rzH" data-i18n="heightPx">Высота (px)</label>
+        <input class="rzInput" id="rzH" type="number" min="1" max="16384">
+      </div>
+    </div>
+    <div class="rzQuick">
+      <button onclick="applyResizePct(25)">25%</button>
+      <button onclick="applyResizePct(50)">50%</button>
+      <button onclick="applyResizePct(75)">75%</button>
+      <button onclick="applyResizePct(100)">100%</button>
+    </div>
+    <button class="toggle" onclick="toggleResizeLock()">
+      <i class="sq on" id="sqRzLock"></i>
+      <span data-i18n="keepAspect">Сохранять пропорции</span>
+    </button>
+    <div class="rzRow">
+      <span data-i18n="fileFmt">Формат</span>
+      <div class="pill" id="rzFmtSeg">
+        <button data-v="jpg" onclick="setResizeFmt('jpg')">JPG</button>
+        <button data-v="png" onclick="setResizeFmt('png')">PNG</button>
+        <button data-v="bmp" onclick="setResizeFmt('bmp')">BMP</button>
+      </div>
+    </div>
+    <div id="rzQualWrap">
+      <div class="peSecTop" style="margin-bottom:4px"><span data-i18n="quality">Качество</span><span id="rzQualVal">90%</span></div>
+      <div class="rzQualRow">
+        <input id="rzQual" type="range" min="10" max="100" step="1" value="90" oninput="$('rzQualVal').textContent=this.value+'%'">
+      </div>
+    </div>
+    <div class="rzBtns">
+      <button class="act" onclick="closeResizeModal()" data-i18n="cancel">Отмена</button>
+      <button class="act" onclick="submitPhotoResize(false)" data-i18n="saveCopy">Копия…</button>
+      <button class="act primary" onclick="submitPhotoResize(true)" data-i18n="save">Сохранить</button>
+    </div>
+  </div>
 </div>
 
 <!-- Smoothly Sliding Translucent Right Drawer (Settings / Tracks / Playlist) -->
@@ -892,7 +1204,7 @@ body.audioMode.singleItem #nextBtn{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.6.0 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.0 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -963,6 +1275,77 @@ body.audioMode.singleItem #nextBtn{display:none!important}
 
 <!-- ===== Floating Semi-Transparent Bottom Control Bar ===== -->
 <div id="controlsWrap">
+  <!-- Filmstrip Bar (Плёнка) in Photo Mode -->
+  <div id="filmstripWrap" hidden>
+    <div id="filmstripTrack"></div>
+  </div>
+
+  <!-- Photo Mode Monochrome Floating Dock -->
+  <footer id="photoBar">
+    <div class="zoneLeft">
+      <div class="capsule">
+        <button class="cbtn" id="pFilmBtn" onclick="toggleFilmstrip()" title="Плёнка миниатюр (L)">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="3.5" width="13.6" height="11" rx="2"/><path d="M5.5 3.5v11M12.5 3.5v11M2.2 7h3.3M2.2 11h3.3M12.5 7h3.3M12.5 11h3.3"/></svg>
+        </button>
+      </div>
+      <div class="capsule">
+        <button class="cbtn" id="pZoomOut" onclick="photoZoomBy(0.8)" title="Отдалить (−)">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 9h9"/></svg>
+        </button>
+        <button class="pTextBtn" id="pZoomPct" onclick="photoFitWindow()" title="По размеру окна (0)">100%</button>
+        <button class="cbtn" id="pZoomIn" onclick="photoZoomBy(1.25)" title="Приблизить (+)">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 9h9M9 4.5v9"/></svg>
+        </button>
+        <button class="pTextBtn" id="pActualBtn" onclick="togglePhotoActualSize()" title="Фактический размер 1:1 (1)">1:1</button>
+      </div>
+    </div>
+
+    <div class="zoneCenter">
+      <button class="cbtn" id="pPrevBtn" onclick="send('photoStep',{delta:-1})" title="Предыдущее фото (←)">
+        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.2 4.5L6.5 9l4.7 4.5"/></svg>
+      </button>
+      <span class="photoCounter" id="photoCounter">1 / 1</span>
+      <button class="cbtn" id="pNextBtn" onclick="send('photoStep',{delta:1})" title="Следующее фото (→)">
+        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 4.5L11.5 9l-4.7 4.5"/></svg>
+      </button>
+    </div>
+
+    <div class="zoneRight">
+      <div class="capsule">
+        <button class="cbtn" id="pEditBtn" onclick="togglePhotoEdit()" title="Изменить: обрезка, поворот, выравнивание (E)">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.8 3.2l3 3-8.2 8.2-3.4.4.4-3.4 8.2-8.2Z"/><path d="M10.1 4.9l3 3"/></svg>
+        </button>
+        <button class="cbtn" id="pResizeBtn" onclick="openResizeModal()" title="Изменить размер изображения">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="13" height="13" rx="2"/><path d="M10.5 5.5h2v2M7.5 12.5h-2v-2M12.3 5.7L9.5 8.5M5.7 12.3l2.8-2.8"/></svg>
+        </button>
+        <button class="cbtn" id="pPrintBtn" onclick="printCurrentPhoto()" title="Печать (Ctrl+P)">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5V3h8v3.5"/><rect x="2.5" y="6.5" width="13" height="6" rx="1.6"/><path d="M5 10.5h8V15H5Z"/></svg>
+        </button>
+        <button class="cbtn" id="pDelBtn" onclick="send('photoDelete')" title="Удалить в корзину (Del)">
+          <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 5h11M6.8 5V3.4h4.4V5M5 5l.6 9.5a1.2 1.2 0 0 0 1.2 1.1h4.4a1.2 1.2 0 0 0 1.2-1.1L13 5"/><path d="M7.6 8v4.5M10.4 8v4.5"/></svg>
+        </button>
+      </div>
+      <div class="capsule">
+        <button class="cbtn" id="pInfoBtn" onclick="toggleInfo()" aria-pressed="false" title="О файле и гистограмма (I)">
+          <svg viewBox="0 0 18 18" fill="none">
+            <circle cx="9" cy="9" r="7" fill="currentColor"/>
+            <circle cx="9" cy="5.7" r="1.05" fill="var(--bg)"/>
+            <rect x="8.1" y="7.9" width="1.8" height="5.2" rx="0.9" fill="var(--bg)"/>
+          </svg>
+        </button>
+        <button class="cbtn" id="pSettingsBtn" onclick="toggleDrawer('settings')" aria-pressed="false" title="Настройки">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3.2"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+        </button>
+        <button class="cbtn" id="pFsBtn" onclick="send('toggleFullscreen')" title="Полный экран (F)">
+          <svg id="pFsIcon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5V3h3.5M15 6.5V3h-3.5M3 11.5V15h3.5M15 11.5V15h-3.5"/></svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+
   <footer id="controls">
     <!-- Row 1: Thin Gray Seekbar + Hover Timestamp ON TOP OF VIDEO -->
     <div class="seekRow">
@@ -1125,10 +1508,10 @@ const send = (cmd, extra = {}) => post({ cmd, ...extra });
 let S = {
   theme: 'dark', lang: 'ru', volume: 100, pitchCorrection: true,
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
-  autoUpdate: true, quickLook: true, loopMode: 'off', screenshotDir: '', recent: []
+  autoUpdate: true, quickLook: true, filmstripOpen: true, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.6.0';
-let U = { state: 'idle', ver: '', currentVer: '1.6.0', progress: -1, error: '', autoReady: false };
+let appVersion = '1.7.0';
+let U = { state: 'idle', ver: '', currentVer: '1.7.0', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -1155,8 +1538,8 @@ let afkTimer = null;
 const I18N = {
   ru: {
     open: 'Открыть', change: 'Изменить', playlist: 'Плейлист', tracks: 'Дорожки', settings: 'Настройки',
-    dropTitle: 'Бросай сюда', dropSub: 'Видео, аудио, папки или субтитры',
-    heroSub: 'Воспроизводит любые видео и аудио форматы — с плавным ускорением, зумом и поворотом',
+    dropTitle: 'Бросай сюда', dropSub: 'Видео, аудио, фото, папки или субтитры',
+    heroSub: 'Воспроизводит любые видео, аудио и фото форматы — с ускорением, зумом, редактором и QuickLook',
     openFile: 'Открыть файл', openFolder: 'Открыть папку',
     dropHint: 'Перетащи любой файл сюда:', recent: 'Недавние', clear: 'Очистить',
     hkSpeed: '±0,1× скорость', hkSeek15: '±15 с', hkFrame: 'по кадру', hkZoom: 'зум + ЛКМ панорама',
@@ -1188,12 +1571,17 @@ const I18N = {
     fFormat: 'Тип файла', fVideo: 'Видео', fAudio: 'Аудио', fRes: 'Разрешение',
     fFps: 'Кадров/с', fSr: 'Частота', fSize: 'Размер', fDur: 'Длительность',
     fBitrate: 'Битрейт', colorHist: 'Цветовая гистограмма',
-    noFileLoaded: 'Открой видео или аудио, чтобы посмотреть данные о файле.'
+    noFileLoaded: 'Открой видео, аудио или фото, чтобы посмотреть данные о файле.',
+    editPhoto: 'Изменить', cancel: 'Отмена', straighten: 'Выровнять', rotateTitle: 'Повернуть',
+    proportions: 'Пропорции', reset: 'Сбросить', saveCopy: 'Копия…', save: 'Сохранить',
+    resizeTitle: 'Изменение размера изображения', widthPx: 'Ширина (px)', heightPx: 'Высота (px)',
+    keepAspect: 'Сохранять пропорции', fileFmt: 'Формат', quality: 'Качество',
+    ratioFree: 'Произвольно', ratioOrig: 'Оригинал', ratioSq: 'Квадрат', fColor: 'Цвет', fMp: 'Мегапиксели'
   },
   en: {
     open: 'Open', change: 'Change', playlist: 'Playlist', tracks: 'Tracks', settings: 'Settings',
-    dropTitle: 'Drop files here', dropSub: 'Video, audio, folders, or subtitles',
-    heroSub: 'Plays every video and audio format — with smooth speed, zoom, and rotation',
+    dropTitle: 'Drop files here', dropSub: 'Video, audio, photos, folders, or subtitles',
+    heroSub: 'Plays every video, audio, and photo format — with speed control, zoom, editor, and QuickLook',
     openFile: 'Open file', openFolder: 'Open folder',
     dropHint: 'Drag any media file here:', recent: 'Recent', clear: 'Clear',
     hkSpeed: '±0.1× speed', hkSeek15: '±15s', hkFrame: 'frame step', hkZoom: 'zoom + LMB pan',
@@ -1225,7 +1613,12 @@ const I18N = {
     fFormat: 'File type', fVideo: 'Video', fAudio: 'Audio', fRes: 'Resolution',
     fFps: 'Frame rate', fSr: 'Sample rate', fSize: 'File size', fDur: 'Duration',
     fBitrate: 'Bitrate', colorHist: 'Color histogram',
-    noFileLoaded: 'Open a video or audio file to inspect file details.'
+    noFileLoaded: 'Open a video, audio, or photo file to inspect file details.',
+    editPhoto: 'Edit', cancel: 'Cancel', straighten: 'Straighten', rotateTitle: 'Rotate',
+    proportions: 'Aspect ratio', reset: 'Reset', saveCopy: 'Save copy…', save: 'Save',
+    resizeTitle: 'Resize image', widthPx: 'Width (px)', heightPx: 'Height (px)',
+    keepAspect: 'Keep aspect ratio', fileFmt: 'Format', quality: 'Quality',
+    ratioFree: 'Free', ratioOrig: 'Original', ratioSq: 'Square', fColor: 'Color', fMp: 'Megapixels'
   }
 };
 const tr = key => (I18N[S.lang] || I18N.ru)[key] || key;
@@ -1238,6 +1631,7 @@ function applyLang() {
   renderPlaylist();
   renderTracks();
   renderInfoPanel();
+  if (typeof buildRatioGrid === 'function') buildRatioGrid();
   renderUpdate(U, true);
 }
 
@@ -1499,17 +1893,20 @@ function cycleLoop() {
 /* ===== Smooth Sliding Right Settings Drawer & Info/Histogram Drawer ===== */
 function openDrawer(tab) {
   if (infoOpen) closeInfo();
+  if (photoEditOpen) closePhotoEdit();
   activeDrawer = tab;
   $('sideDrawer').classList.add('open');
   ['settings', 'tracks', 'playlist'].forEach(t => { $('tab-' + t).hidden = t !== tab; });
   document.querySelectorAll('.dtab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('btnSettings').setAttribute('aria-pressed', 'true');
+  if ($('pSettingsBtn')) $('pSettingsBtn').setAttribute('aria-pressed', 'true');
   wakeUi();
 }
 function closeDrawer() {
   activeDrawer = null;
   $('sideDrawer').classList.remove('open');
   $('btnSettings').setAttribute('aria-pressed', 'false');
+  if ($('pSettingsBtn')) $('pSettingsBtn').setAttribute('aria-pressed', 'false');
   wakeUi();
 }
 function toggleDrawer(tab) {
@@ -1519,11 +1916,14 @@ function toggleDrawer(tab) {
 
 function openInfo() {
   if (activeDrawer) closeDrawer();
+  if (photoEditOpen) closePhotoEdit();
   infoOpen = true;
   $('infoDrawer').classList.add('open');
   $('btnInfo').setAttribute('aria-pressed', 'true');
+  if ($('pInfoBtn')) $('pInfoBtn').setAttribute('aria-pressed', 'true');
   renderInfoPanel();
-  send('setInfoOpen', { open: true });
+  if (PH.active) computePhotoHistogram();
+  else send('setInfoOpen', { open: true });
   wakeUi();
 }
 function closeInfo() {
@@ -1531,6 +1931,7 @@ function closeInfo() {
   infoOpen = false;
   $('infoDrawer').classList.remove('open');
   $('btnInfo').setAttribute('aria-pressed', 'false');
+  if ($('pInfoBtn')) $('pInfoBtn').setAttribute('aria-pressed', 'false');
   send('setInfoOpen', { open: false });
   wakeUi();
 }
@@ -1544,6 +1945,30 @@ function renderInfoPanel() {
   const histSec = $('histSection');
   const nameEl = $('infoName');
   const fmtBadge = $('infoFmtBadge');
+  if (PH.active && PH.current) {
+    const c = PH.current;
+    const nw = photoImg.naturalWidth || c.width || 0;
+    const nh = photoImg.naturalHeight || c.height || 0;
+    nameEl.textContent = c.name || '—';
+    nameEl.title = c.path || c.name || '';
+    fmtBadge.textContent = c.format || 'IMG';
+    fmtBadge.hidden = !c.format;
+    const rows = [];
+    if (c.format) rows.push([tr('fFormat'), c.format]);
+    if (nw && nh) {
+      const ar = fmtAspect(nw, nh);
+      rows.push([tr('fRes'), `${nw} × ${nh}${ar ? ' · ' + ar : ''}`]);
+      const mp = (nw * nh) / 1e6;
+      rows.push([tr('fMp'), (mp >= 10 ? mp.toFixed(1) : mp.toFixed(2)).replace('.', S.lang === 'ru' ? ',' : '.') + ' MP']);
+    }
+    if (c.fileSize > 0) rows.push([tr('fSize'), fmtBytes(c.fileSize)]);
+    if (c.pixelFormat) rows.push([tr('fColor'), c.pixelFormat]);
+    grid.innerHTML = rows.length
+      ? rows.map(([k, v]) => `<span>${esc(k)}</span><b title="${esc(v)}">${esc(v)}</b>`).join('')
+      : `<span>—</span><b>—</b>`;
+    histSec.hidden = false;
+    return;
+  }
   if (P.idle) {
     nameEl.textContent = 'ЯйцеПлеер';
     nameEl.title = '';
@@ -2267,6 +2692,597 @@ function drawHistogram() {
 }
 requestAnimationFrame(drawHistogram);
 
+/* ===== Photo Viewer, Filmstrip, 1:1 Actual Size, Edit (Crop/Straighten/Rotate/Flip), Resize & Print ===== */
+const photoView = $('photoView');
+const photoImg = $('photoImg');
+let PH = { active: false, index: -1, list: [], current: null };
+let pScale = 1, pActual = false, pPanX = 0, pPanY = 0, pRot = 0, pFlipH = false, pFlipV = false;
+let pPanning = false, pPanStartX = 0, pPanStartY = 0;
+let photoEditOpen = false;
+let edRot = 0, edFlipH = false, edFlipV = false, edStraighten = 0;
+let edRatioId = 'free', edAspect = 0; // 0 = free
+let crop = { x: 0, y: 0, w: 1, h: 1 }; // normalized [0..1] in editPreviewCanvas space
+let cropDrag = null;
+let rzLock = true, rzFmt = 'jpg', rzOrigW = 0, rzOrigH = 0;
+
+// Pure geometric aspect presets (no social media presets!)
+const RATIO_PRESETS = [
+  { id: 'free', labelKey: 'ratioFree', ar: 0, bw: 15, bh: 15, dashed: true },
+  { id: 'orig', labelKey: 'ratioOrig', ar: -1, bw: 16, bh: 12 },
+  { id: '1:1',  labelKey: 'ratioSq',   ar: 1,     bw: 14, bh: 14 },
+  { id: '9:16', label: '9 : 16',       ar: 9/16,  bw: 10, bh: 17 },
+  { id: '16:9', label: '16 : 9',       ar: 16/9,  bw: 18, bh: 10 },
+  { id: '4:5',  label: '4 : 5',        ar: 4/5,   bw: 12, bh: 15 },
+  { id: '5:4',  label: '5 : 4',        ar: 5/4,   bw: 15, bh: 12 },
+  { id: '3:4',  label: '3 : 4',        ar: 3/4,   bw: 12, bh: 16 },
+  { id: '4:3',  label: '4 : 3',        ar: 4/3,   bw: 16, bh: 12 },
+  { id: '2:3',  label: '2 : 3',        ar: 2/3,   bw: 11, bh: 16 },
+  { id: '3:2',  label: '3 : 2',        ar: 3/2,   bw: 16, bh: 11 },
+  { id: '5:7',  label: '5 : 7',        ar: 5/7,   bw: 11, bh: 15 },
+  { id: '7:5',  label: '7 : 5',        ar: 7/5,   bw: 15, bh: 11 },
+  { id: '1:2',  label: '1 : 2',        ar: 1/2,   bw: 9,  bh: 17 },
+  { id: '2:1',  label: '2 : 1',        ar: 2/1,   bw: 18, bh: 9 }
+];
+
+function buildRatioGrid() {
+  const grid = $('peRatioGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  for (const r of RATIO_PRESETS) {
+    const b = document.createElement('button');
+    b.className = 'peRatioBtn' + (r.id === edRatioId ? ' on' : '');
+    b.dataset.rid = r.id;
+    const lbl = r.labelKey ? tr(r.labelKey) : r.label;
+    const sty = `width:${r.bw}px;height:${r.bh}px;${r.dashed ? 'border-style:dashed;' : ''}`;
+    b.innerHTML = `<i class="peRatioBox" style="${sty}"></i><span>${esc(lbl)}</span>`;
+    b.onclick = () => selectEditRatio(r.id);
+    grid.appendChild(b);
+  }
+}
+
+function getPhotoFitScale() {
+  const nw = photoImg.naturalWidth || 1;
+  const nh = photoImg.naturalHeight || 1;
+  const swapped = (pRot % 180) !== 0;
+  const iw = swapped ? nh : nw;
+  const ih = swapped ? nw : nh;
+  const padB = (S.filmstripOpen && PH.list.length > 1) ? 132 : 76;
+  const availW = Math.max(80, photoView.clientWidth - 24);
+  const availH = Math.max(80, photoView.clientHeight - padB - 18);
+  return Math.min(1, Math.min(availW / iw, availH / ih));
+}
+
+function getPhotoScale() {
+  const dpr = window.devicePixelRatio || 1;
+  return pActual ? (1 / dpr) : pScale;
+}
+
+function applyPhotoTransform() {
+  if (!PH.active || !photoImg.naturalWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  const sc = getPhotoScale();
+  const realPct = Math.round(sc * dpr * 100);
+  const padB = (S.filmstripOpen && PH.list.length > 1) ? 58 : 26;
+  const fx = pFlipH ? -1 : 1;
+  const fy = pFlipV ? -1 : 1;
+  photoImg.style.transform = `translate(-50%,-50%) translate(${pPanX.toFixed(1)}px,${(pPanY - padB / 2).toFixed(1)}px) scale(${sc.toFixed(5)}) rotate(${pRot}deg) scale(${fx},${fy})`;
+  photoImg.classList.toggle('pixelated', realPct >= 400);
+
+  const fit = getPhotoFitScale();
+  const canPan = sc > fit * 1.02 || pActual;
+  photoView.classList.toggle('canPan', canPan && !photoEditOpen);
+  $('pZoomPct').textContent = realPct + '%';
+  $('pActualBtn').classList.toggle('on', pActual || Math.abs(realPct - 100) <= 1);
+}
+
+function photoFitWindow() {
+  pActual = false;
+  pScale = getPhotoFitScale();
+  pPanX = 0; pPanY = 0;
+  applyPhotoTransform();
+}
+
+function togglePhotoActualSize() {
+  if (!PH.active || !photoImg.naturalWidth) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (pActual || Math.abs(pScale * dpr - 1.0) < 0.02) {
+    photoFitWindow();
+  } else {
+    pActual = true;
+    pScale = 1 / dpr;
+    pPanX = 0; pPanY = 0;
+    applyPhotoTransform();
+  }
+}
+
+function photoZoomBy(factor, clientX, clientY) {
+  if (!PH.active || !photoImg.naturalWidth || photoEditOpen) return;
+  const dpr = window.devicePixelRatio || 1;
+  const oldSc = getPhotoScale();
+  const minSc = Math.min(0.1 / dpr, getPhotoFitScale() * 0.4);
+  const maxSc = 16 / dpr;
+  const nextSc = Math.max(minSc, Math.min(maxSc, oldSc * factor));
+  pActual = false;
+  if (clientX != null && clientY != null) {
+    const rect = photoView.getBoundingClientRect();
+    const padB = (S.filmstripOpen && PH.list.length > 1) ? 58 : 26;
+    const cx = clientX - (rect.left + rect.width / 2);
+    const cy = clientY - (rect.top + rect.height / 2 - padB / 2);
+    const ratio = nextSc / oldSc;
+    pPanX = cx - (cx - pPanX) * ratio;
+    pPanY = cy - (cy - pPanY) * ratio;
+  }
+  pScale = nextSc;
+  if (pScale <= getPhotoFitScale() * 1.01) { pPanX = 0; pPanY = 0; }
+  applyPhotoTransform();
+}
+
+photoView.addEventListener('wheel', e => {
+  if (!PH.active || photoEditOpen) return;
+  e.preventDefault();
+  photoZoomBy(e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX, e.clientY);
+}, { passive: false });
+
+photoView.addEventListener('mousedown', e => {
+  if (!PH.active || photoEditOpen || e.button !== 0) return;
+  if (e.target.closest('button')) return;
+  const sc = getPhotoScale();
+  if (sc > getPhotoFitScale() * 1.02 || pActual) {
+    pPanning = true;
+    pPanStartX = e.clientX - pPanX;
+    pPanStartY = e.clientY - pPanY;
+    photoView.classList.add('panning');
+  }
+});
+window.addEventListener('mousemove', e => {
+  if (pPanning) {
+    pPanX = e.clientX - pPanStartX;
+    pPanY = e.clientY - pPanStartY;
+    applyPhotoTransform();
+  }
+});
+window.addEventListener('mouseup', () => {
+  if (pPanning) { pPanning = false; photoView.classList.remove('panning'); }
+});
+photoView.addEventListener('dblclick', e => {
+  if (!PH.active || photoEditOpen || e.target.closest('button')) return;
+  togglePhotoActualSize();
+});
+window.addEventListener('resize', () => {
+  if (!PH.active) return;
+  if (photoEditOpen) renderEditPreview();
+  else if (!pActual && pScale <= getPhotoFitScale() * 1.05) photoFitWindow();
+  else applyPhotoTransform();
+});
+
+function toggleFilmstrip() {
+  S.filmstripOpen = !S.filmstripOpen;
+  send('setSetting', { key: 'filmstripOpen', value: S.filmstripOpen });
+  syncFilmstripUi();
+  if (!pActual) photoFitWindow();
+}
+
+function syncFilmstripUi() {
+  const on = S.filmstripOpen !== false;
+  document.body.classList.toggle('filmstripOn', on);
+  if ($('pFilmBtn')) $('pFilmBtn').classList.toggle('on', on);
+}
+
+function renderFilmstrip() {
+  const wrap = $('filmstripWrap');
+  const track = $('filmstripTrack');
+  const list = PH.list || [];
+  wrap.hidden = list.length <= 1;
+  $('photoPrevNav').hidden = list.length <= 1;
+  $('photoNextNav').hidden = list.length <= 1;
+  $('pPrevBtn').disabled = list.length <= 1;
+  $('pNextBtn').disabled = list.length <= 1;
+  $('photoCounter').textContent = list.length > 0 ? `${PH.index + 1} / ${list.length}` : '—';
+
+  const key = list.map(x => x.thumbUrl).join('|');
+  if (track.dataset.key !== key) {
+    track.dataset.key = key;
+    track.innerHTML = '';
+    list.forEach((item, idx) => {
+      const btn = document.createElement('button');
+      btn.className = 'fthumb' + (idx === PH.index ? ' active' : '');
+      btn.title = item.name;
+      btn.innerHTML = `<img loading="lazy" decoding="async" src="${item.thumbUrl}" alt="">`;
+      btn.onclick = () => send('photoSelect', { index: idx });
+      track.appendChild(btn);
+    });
+  } else {
+    Array.from(track.children).forEach((el, idx) => el.classList.toggle('active', idx === PH.index));
+  }
+  const activeEl = track.children[PH.index];
+  if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+}
+
+$('filmstripWrap').addEventListener('wheel', e => {
+  e.preventDefault();
+  $('filmstripWrap').scrollLeft += e.deltaY * 1.4;
+}, { passive: false });
+
+function computePhotoHistogram() {
+  if (!PH.active || !photoImg.complete || !photoImg.naturalWidth) return;
+  try {
+    const cv = document.createElement('canvas');
+    const maxDim = 256;
+    const sc = Math.min(1, maxDim / Math.max(photoImg.naturalWidth, photoImg.naturalHeight));
+    const cw = Math.max(1, Math.round(photoImg.naturalWidth * sc));
+    const ch = Math.max(1, Math.round(photoImg.naturalHeight * sc));
+    cv.width = cw; cv.height = ch;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(photoImg, 0, 0, cw, ch);
+    const d = ctx.getImageData(0, 0, cw, ch).data;
+    const bR = new Float32Array(HIST_BINS), bG = new Float32Array(HIST_BINS), bB = new Float32Array(HIST_BINS), bL = new Float32Array(HIST_BINS);
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      const l = (r * 77 + g * 150 + b * 29) >> 8;
+      bR[r >> 1]++; bG[g >> 1]++; bB[b >> 1]++; bL[l >> 1]++;
+    }
+    let mR = 1, mG = 1, mB = 1, mL = 1;
+    for (let i = 1; i < HIST_BINS - 1; i++) {
+      if (bR[i] > mR) mR = bR[i];
+      if (bG[i] > mG) mG = bG[i];
+      if (bB[i] > mB) mB = bB[i];
+      if (bL[i] > mL) mL = bL[i];
+    }
+    const peak = Math.max(mR, mG, mB, mL) * 1.04;
+    for (let i = 0; i < HIST_BINS; i++) {
+      tgtHistR[i] = Math.min(1, Math.pow(bR[i] / peak, 0.85));
+      tgtHistG[i] = Math.min(1, Math.pow(bG[i] / peak, 0.85));
+      tgtHistB[i] = Math.min(1, Math.pow(bB[i] / peak, 0.85));
+      tgtHistL[i] = Math.min(1, Math.pow(bL[i] / peak, 0.85));
+    }
+  } catch {}
+}
+
+function handlePhotoPayload(m) {
+  if (!m.active) {
+    if (photoEditOpen) closePhotoEdit();
+    closeResizeModal();
+    PH = { active: false, index: -1, list: [], current: null };
+    document.body.classList.remove('photoMode');
+    photoView.hidden = true;
+    photoImg.removeAttribute('src');
+    renderState();
+    return;
+  }
+  const samePath = PH.current && m.current && PH.current.path === m.current.path;
+  PH = { active: true, index: m.index ?? 0, list: m.list || [], current: m.current };
+  document.body.classList.add('photoMode');
+  photoView.hidden = false;
+  syncFilmstripUi();
+  if (!samePath) {
+    if (photoEditOpen) closePhotoEdit();
+    closeResizeModal();
+    pRot = 0; pFlipH = false; pFlipV = false; pActual = false; pPanX = 0; pPanY = 0;
+  }
+  photoImg.onload = () => {
+    photoFitWindow();
+    if (infoOpen) { renderInfoPanel(); computePhotoHistogram(); }
+    if (photoEditOpen) renderEditPreview();
+  };
+  photoImg.src = m.current.imgUrl;
+  renderFilmstrip();
+  if (infoOpen) renderInfoPanel();
+}
+
+/* ===== Edit Mode (Crop + Straighten + Rotate + Flip — Windows Photos Monochrome Style!) ===== */
+function inscribeScale(w, h, deg) {
+  const rad = Math.abs(deg) * Math.PI / 180;
+  if (rad < 1e-4) return 1;
+  return Math.cos(rad) + Math.sin(rad) * Math.max(w / h, h / w);
+}
+
+function getEditBaseSize() {
+  const nw = photoImg.naturalWidth || 1;
+  const nh = photoImg.naturalHeight || 1;
+  return (edRot % 180) !== 0 ? { w: nh, h: nw } : { w: nw, h: nh };
+}
+
+function openPhotoEdit() {
+  if (!PH.active || !photoImg.naturalWidth) return;
+  if (activeDrawer) closeDrawer();
+  if (infoOpen) closeInfo();
+  closeResizeModal();
+  photoEditOpen = true;
+  edRot = pRot; edFlipH = pFlipH; edFlipV = pFlipV; edStraighten = 0;
+  edRatioId = 'free'; edAspect = 0;
+  crop = { x: 0, y: 0, w: 1, h: 1 };
+  $('edStraighten').value = '0';
+  $('edDegVal').textContent = '0°';
+  $('edFlipH').classList.toggle('on', edFlipH);
+  $('edFlipV').classList.toggle('on', edFlipV);
+  buildRatioGrid();
+  document.body.classList.add('photoEditOpen');
+  $('photoEditDrawer').classList.add('open');
+  $('pEditBtn').classList.add('on');
+  setTimeout(renderEditPreview, 40);
+}
+
+function closePhotoEdit() {
+  if (!photoEditOpen) return;
+  photoEditOpen = false;
+  document.body.classList.remove('photoEditOpen');
+  $('photoEditDrawer').classList.remove('open');
+  $('pEditBtn').classList.remove('on');
+  applyPhotoTransform();
+}
+
+function togglePhotoEdit() {
+  if (photoEditOpen) closePhotoEdit();
+  else openPhotoEdit();
+}
+
+function resetPhotoEdit() {
+  edRot = 0; edFlipH = false; edFlipV = false; edStraighten = 0;
+  edRatioId = 'free'; edAspect = 0;
+  crop = { x: 0, y: 0, w: 1, h: 1 };
+  $('edStraighten').value = '0';
+  $('edDegVal').textContent = '0°';
+  $('edFlipH').classList.remove('on');
+  $('edFlipV').classList.remove('on');
+  buildRatioGrid();
+  renderEditPreview();
+}
+
+function editRotate(deg) {
+  edRot = ((edRot + deg) % 360 + 360) % 360;
+  if (edRatioId !== 'free') applyAspectToCrop();
+  else crop = { x: 0, y: 0, w: 1, h: 1 };
+  renderEditPreview();
+}
+
+function editFlip(axis) {
+  if (axis === 'h') edFlipH = !edFlipH;
+  else edFlipV = !edFlipV;
+  $('edFlipH').classList.toggle('on', edFlipH);
+  $('edFlipV').classList.toggle('on', edFlipV);
+  renderEditPreview();
+}
+
+function selectEditRatio(id) {
+  edRatioId = id;
+  const preset = RATIO_PRESETS.find(x => x.id === id);
+  const base = getEditBaseSize();
+  edAspect = !preset ? 0 : (preset.ar === -1 ? base.w / base.h : preset.ar);
+  document.querySelectorAll('.peRatioBtn').forEach(b => b.classList.toggle('on', b.dataset.rid === id));
+  if (edAspect > 0) applyAspectToCrop();
+  renderCropBox();
+}
+
+function applyAspectToCrop() {
+  if (edAspect <= 0) return;
+  const base = getEditBaseSize();
+  const baseAr = base.w / base.h;
+  const normAr = edAspect / baseAr;
+  let w = 1, h = 1;
+  if (normAr >= 1) { w = 1; h = 1 / normAr; }
+  else { h = 1; w = normAr; }
+  crop = { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+}
+
+$('edStraighten').addEventListener('input', e => {
+  edStraighten = parseFloat(e.target.value) || 0;
+  const txt = (edStraighten > 0 ? '+' : '') + (Math.abs(edStraighten % 1) > 0.01 ? edStraighten.toFixed(1) : Math.round(edStraighten)) + '°';
+  $('edDegVal').textContent = txt.replace('.', S.lang === 'ru' ? ',' : '.');
+  renderEditPreview();
+});
+$('edStraighten').addEventListener('dblclick', () => {
+  edStraighten = 0;
+  $('edStraighten').value = '0';
+  $('edDegVal').textContent = '0°';
+  renderEditPreview();
+});
+
+function renderEditPreview() {
+  if (!photoEditOpen || !photoImg.naturalWidth) return;
+  const base = getEditBaseSize();
+  const availW = Math.max(160, photoView.clientWidth - 56);
+  const availH = Math.max(160, photoView.clientHeight - 134);
+  const fit = Math.min(availW / base.w, availH / base.h);
+  const cw = Math.max(60, Math.round(base.w * fit));
+  const ch = Math.max(60, Math.round(base.h * fit));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+
+  const cv = $('editPreviewCanvas');
+  cv.style.width = cw + 'px';
+  cv.style.height = ch + 'px';
+  cv.width = Math.round(cw * dpr);
+  cv.height = Math.round(ch * dpr);
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cw, ch);
+
+  const k = inscribeScale(base.w, base.h, edStraighten);
+  ctx.save();
+  ctx.translate(cw / 2, ch / 2);
+  ctx.rotate(edStraighten * Math.PI / 180);
+  ctx.scale(k, k);
+  ctx.scale(edFlipH ? -1 : 1, edFlipV ? -1 : 1);
+  ctx.rotate(edRot * Math.PI / 180);
+  const nw = photoImg.naturalWidth * fit;
+  const nh = photoImg.naturalHeight * fit;
+  ctx.drawImage(photoImg, -nw / 2, -nh / 2, nw, nh);
+  ctx.restore();
+
+  renderCropBox();
+}
+
+function renderCropBox() {
+  const l = (crop.x * 100).toFixed(3) + '%';
+  const t = (crop.y * 100).toFixed(3) + '%';
+  const w = (crop.w * 100).toFixed(3) + '%';
+  const h = (crop.h * 100).toFixed(3) + '%';
+  for (const el of [$('cropBox'), $('cropScrim')]) {
+    if (!el) continue;
+    el.style.left = l; el.style.top = t; el.style.width = w; el.style.height = h;
+  }
+}
+
+$('cropOverlay').addEventListener('pointerdown', e => {
+  if (!photoEditOpen) return;
+  const handle = e.target.closest('.cropHandle')?.dataset.h || (e.target.closest('#cropBox') ? 'move' : '');
+  if (!handle) return;
+  e.preventDefault();
+  const rect = $('cropOverlay').getBoundingClientRect();
+  cropDrag = { handle, rect, startX: e.clientX, startY: e.clientY, orig: { ...crop } };
+  $('cropOverlay').setPointerCapture(e.pointerId);
+});
+
+$('cropOverlay').addEventListener('pointermove', e => {
+  if (!cropDrag) return;
+  const { handle, rect, startX, startY, orig } = cropDrag;
+  const dx = (e.clientX - startX) / Math.max(1, rect.width);
+  const dy = (e.clientY - startY) / Math.max(1, rect.height);
+  const minS = 0.05;
+  let { x, y, w, h } = orig;
+
+  if (handle === 'move') {
+    x = Math.max(0, Math.min(1 - w, orig.x + dx));
+    y = Math.max(0, Math.min(1 - h, orig.y + dy));
+  } else {
+    let l = orig.x, t = orig.y, r = orig.x + orig.w, b = orig.y + orig.h;
+    if (handle.includes('w')) l = Math.max(0, Math.min(r - minS, orig.x + dx));
+    if (handle.includes('e')) r = Math.min(1, Math.max(l + minS, orig.x + orig.w + dx));
+    if (handle.includes('n')) t = Math.max(0, Math.min(b - minS, orig.y + dy));
+    if (handle.includes('s')) b = Math.min(1, Math.max(t + minS, orig.y + orig.h + dy));
+    x = l; y = t; w = r - l; h = b - t;
+
+    if (edAspect > 0) {
+      const base = getEditBaseSize();
+      const normAr = edAspect / (base.w / base.h);
+      if (handle === 'n' || handle === 's') {
+        w = h * normAr;
+        x = orig.x + (orig.w - w) / 2;
+        if (x < 0) { x = 0; w = Math.min(1, w); h = w / normAr; if (handle === 'n') y = b - h; }
+        if (x + w > 1) { w = 1 - x; h = w / normAr; if (handle === 'n') y = b - h; }
+      } else {
+        h = w / normAr;
+        if (handle.includes('n')) y = b - h;
+        else if (handle === 'e' || handle === 'w') y = orig.y + (orig.h - h) / 2;
+        if (y < 0) { y = 0; h = b; w = h * normAr; if (handle.includes('w')) x = r - w; }
+        if (y + h > 1) { h = 1 - y; w = h * normAr; if (handle.includes('w')) x = r - w; }
+      }
+    }
+  }
+  crop = { x: Math.max(0, x), y: Math.max(0, y), w: Math.min(1 - Math.max(0, x), Math.max(minS, w)), h: Math.min(1 - Math.max(0, y), Math.max(minS, h)) };
+  renderCropBox();
+});
+
+$('cropOverlay').addEventListener('pointerup', () => { cropDrag = null; });
+
+function renderCurrentPhotoPngDataUrl() {
+  const nw = photoImg.naturalWidth, nh = photoImg.naturalHeight;
+  if (!nw || !nh) return '';
+  const cv = document.createElement('canvas');
+  cv.width = nw; cv.height = nh;
+  cv.getContext('2d').drawImage(photoImg, 0, 0, nw, nh);
+  return cv.toDataURL('image/png');
+}
+
+function savePhotoEdit(overwrite) {
+  if (!photoEditOpen || !photoImg.naturalWidth) return;
+  const nw = photoImg.naturalWidth, nh = photoImg.naturalHeight;
+  const base = getEditBaseSize();
+  const outW = Math.max(1, Math.round(crop.w * base.w));
+  const outH = Math.max(1, Math.round(crop.h * base.h));
+  const cv = document.createElement('canvas');
+  cv.width = outW; cv.height = outH;
+  const ctx = cv.getContext('2d');
+
+  const ext = ((PH.current?.format) || 'png').toLowerCase();
+  const isJpg = ext === 'jpg' || ext === 'jpeg' || ext === 'jfif';
+  const isWebp = ext === 'webp';
+  if (isJpg) { ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, outW, outH); }
+
+  const k = inscribeScale(base.w, base.h, edStraighten);
+  ctx.save();
+  ctx.translate(base.w / 2 - crop.x * base.w, base.h / 2 - crop.y * base.h);
+  ctx.rotate(edStraighten * Math.PI / 180);
+  ctx.scale(k, k);
+  ctx.scale(edFlipH ? -1 : 1, edFlipV ? -1 : 1);
+  ctx.rotate(edRot * Math.PI / 180);
+  ctx.drawImage(photoImg, -nw / 2, -nh / 2, nw, nh);
+  ctx.restore();
+
+  const dataUrl = isWebp ? cv.toDataURL('image/webp', 0.92) : cv.toDataURL('image/png');
+  send('photoSaveEdit', { dataUrl, format: isJpg ? 'jpg' : (isWebp ? 'webp' : 'png'), quality: 92, overwrite: !!overwrite });
+}
+
+/* ===== Resize Image Modal & Print ===== */
+function openResizeModal() {
+  if (!PH.active || !photoImg.naturalWidth) return;
+  if (photoEditOpen) closePhotoEdit();
+  rzOrigW = photoImg.naturalWidth;
+  rzOrigH = photoImg.naturalHeight;
+  rzLock = true;
+  $('sqRzLock').classList.add('on');
+  $('rzW').value = String(rzOrigW);
+  $('rzH').value = String(rzOrigH);
+  const szTxt = PH.current?.fileSize ? (' · ' + fmtBytes(PH.current.fileSize)) : '';
+  $('rzOrigInfo').textContent = `${rzOrigW} × ${rzOrigH} px${szTxt}`;
+  const ext = ((PH.current?.format) || 'png').toLowerCase();
+  setResizeFmt((ext === 'jpg' || ext === 'jpeg' || ext === 'jfif') ? 'jpg' : (ext === 'bmp' ? 'bmp' : 'png'));
+  $('resizeModalBackdrop').hidden = false;
+  send('inputFocus', { focused: true });
+  $('rzW').focus();
+  $('rzW').select();
+}
+
+function closeResizeModal() {
+  if ($('resizeModalBackdrop').hidden) return;
+  $('resizeModalBackdrop').hidden = true;
+  send('inputFocus', { focused: false });
+}
+
+function toggleResizeLock() {
+  rzLock = !rzLock;
+  $('sqRzLock').classList.toggle('on', rzLock);
+}
+
+function setResizeFmt(f) {
+  rzFmt = f;
+  document.querySelectorAll('#rzFmtSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === f));
+  $('rzQualWrap').hidden = f !== 'jpg';
+}
+
+function applyResizePct(pct) {
+  $('rzW').value = String(Math.max(1, Math.round(rzOrigW * pct / 100)));
+  $('rzH').value = String(Math.max(1, Math.round(rzOrigH * pct / 100)));
+}
+
+$('rzW').addEventListener('input', () => {
+  if (!rzLock || !rzOrigW) return;
+  const w = parseInt($('rzW').value, 10);
+  if (w > 0) $('rzH').value = String(Math.max(1, Math.round(w * rzOrigH / rzOrigW)));
+});
+$('rzH').addEventListener('input', () => {
+  if (!rzLock || !rzOrigH) return;
+  const h = parseInt($('rzH').value, 10);
+  if (h > 0) $('rzW').value = String(Math.max(1, Math.round(h * rzOrigW / rzOrigH)));
+});
+
+function submitPhotoResize(overwrite) {
+  const w = Math.max(1, Math.min(16384, parseInt($('rzW').value, 10) || rzOrigW));
+  const h = Math.max(1, Math.min(16384, parseInt($('rzH').value, 10) || rzOrigH));
+  const q = parseInt($('rzQual').value, 10) || 90;
+  const ext = ((PH.current?.format) || '').toLowerCase();
+  const needsCanvasFallback = ext === 'webp' || ext === 'avif' || ext === 'svg';
+  const sourceDataUrl = needsCanvasFallback ? renderCurrentPhotoPngDataUrl() : '';
+  closeResizeModal();
+  send('photoResize', { width: w, height: h, format: rzFmt, quality: q, overwrite: !!overwrite, sourceDataUrl });
+}
+
+function printCurrentPhoto() {
+  if (!PH.active || !PH.current) return;
+  const ext = ((PH.current.format) || '').toLowerCase();
+  const needsFallback = ext === 'webp' || ext === 'avif' || ext === 'svg';
+  send('photoPrint', { dataUrl: needsFallback ? renderCurrentPhotoPngDataUrl() : '' });
+}
+
 /* ===== Receive Messages from C# Host ===== */
 window.chrome?.webview?.addEventListener('message', e => {
   const m = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
@@ -2307,10 +3323,38 @@ window.chrome?.webview?.addEventListener('message', e => {
       break;
     case 'fullscreen':
       isFullscreen = !!m.fullscreen;
-      $('fsIcon').innerHTML = isFullscreen
+      const fsSvg = isFullscreen
         ? '<path d="M6.5 3v3.5H3M11.5 3v3.5H15M6.5 15v-3.5H3M11.5 15v-3.5H15"/>'
         : '<path d="M3 6.5V3h3.5M15 6.5V3h-3.5M3 11.5V15h3.5M15 11.5V15h-3.5"/>';
+      $('fsIcon').innerHTML = fsSvg;
+      if ($('pFsIcon')) $('pFsIcon').innerHTML = fsSvg;
       wakeUi();
+      break;
+    case 'photo':
+      handlePhotoPayload(m);
+      break;
+    case 'photoAction':
+      if (!PH.active) break;
+      if (m.action === 'toggleEdit') togglePhotoEdit();
+      else if (m.action === 'toggleFilmstrip') toggleFilmstrip();
+      else if (m.action === 'toggleActual') togglePhotoActualSize();
+      else if (m.action === 'fit') photoFitWindow();
+      else if (m.action === 'zoom') photoZoomBy(m.factor || 1.25);
+      else if (m.action === 'print') printCurrentPhoto();
+      else if (m.action === 'saveEdit' && photoEditOpen) savePhotoEdit(true);
+      else if (m.action === 'editSaved') closePhotoEdit();
+      else if (m.action === 'rotate') {
+        if (photoEditOpen) editRotate(m.deg || 90);
+        else { pRot = ((pRot + (m.deg || 90)) % 360 + 360) % 360; photoFitWindow(); }
+      }
+      else if (m.action === 'flipH') {
+        if (photoEditOpen) editFlip('h');
+        else { pFlipH = !pFlipH; applyPhotoTransform(); }
+      }
+      else if (m.action === 'flipV') {
+        if (photoEditOpen) editFlip('v');
+        else { pFlipV = !pFlipV; applyPhotoTransform(); }
+      }
       break;
     case 'speedHud':
       if (!P.hasVideo) showToast((S.lang === 'en' ? 'Speed: ' : 'Скорость: ') + fmtSpeed(m.speed));
@@ -2341,7 +3385,9 @@ window.chrome?.webview?.addEventListener('message', e => {
       toggleInfo();
       break;
     case 'escape':
-      if (!$('ctxMenu').hidden) closeCtxMenu();
+      if (!$('resizeModalBackdrop').hidden) closeResizeModal();
+      else if (photoEditOpen) closePhotoEdit();
+      else if (!$('ctxMenu').hidden) closeCtxMenu();
       else if (infoOpen) closeInfo();
       else if (activeDrawer) closeDrawer();
       break;

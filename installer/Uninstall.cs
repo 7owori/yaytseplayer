@@ -17,7 +17,9 @@ namespace YaytsePlayerUninstaller
             ".divx", ".f4v", ".mxf",
             ".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".aac", ".m4a", ".wma", ".alac",
             ".ape", ".ac3", ".eac3", ".dts", ".aiff", ".aif", ".mka", ".wv", ".mpc", ".amr",
-            ".caf", ".spx", ".mp2", ".tta", ".tak"
+            ".caf", ".spx", ".mp2", ".tta", ".tak",
+            ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".ico",
+            ".jfif", ".jpe", ".avif", ".heic", ".heif", ".svg"
         };
 
         [DllImport("shell32.dll")]
@@ -60,6 +62,7 @@ namespace YaytsePlayerUninstaller
                 TryDeleteTree(@"Software\Classes\YaytsePlayer.Media");
                 TryDeleteTree(@"Software\Classes\YaytsePlayer.Video");
                 TryDeleteTree(@"Software\Classes\YaytsePlayer.Audio");
+                TryDeleteTree(@"Software\Classes\YaytsePlayer.Image");
                 TryDeleteTree(@"Software\YaytsePlayer");
 
                 try
@@ -91,6 +94,7 @@ namespace YaytsePlayerUninstaller
                                 k.DeleteValue("YaytsePlayer.Media", false);
                                 k.DeleteValue("YaytsePlayer.Video", false);
                                 k.DeleteValue("YaytsePlayer.Audio", false);
+                                k.DeleteValue("YaytsePlayer.Image", false);
                             }
                         }
                     }
