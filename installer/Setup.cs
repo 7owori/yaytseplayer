@@ -233,7 +233,7 @@ namespace YaytsePlayerSetup
 
     internal static class InstallerCore
     {
-        public const string AppVersion = "1.7.4";
+        public const string AppVersion = "1.8.0";
         public const string VideoProgId = "YaytsePlayer.Video";
         public const string AudioProgId = "YaytsePlayer.Audio";
         public const string ImageProgId = "YaytsePlayer.Image";
@@ -256,7 +256,7 @@ namespace YaytsePlayerSetup
         public static readonly string[] ImageExtensions = new[]
         {
             ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".ico",
-            ".jfif", ".jpe", ".avif", ".heic", ".heif", ".svg"
+            ".jfif", ".jpe", ".avif", ".heic", ".heif", ".svg", ".arw", ".psd"
         };
 
         [DllImport("shell32.dll")]

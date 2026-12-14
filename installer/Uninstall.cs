@@ -19,7 +19,7 @@ namespace YaytsePlayerUninstaller
             ".ape", ".ac3", ".eac3", ".dts", ".aiff", ".aif", ".mka", ".wv", ".mpc", ".amr",
             ".caf", ".spx", ".mp2", ".tta", ".tak",
             ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".ico",
-            ".jfif", ".jpe", ".avif", ".heic", ".heif", ".svg"
+            ".jfif", ".jpe", ".avif", ".heic", ".heif", ".svg", ".arw", ".psd"
         };
 
         [DllImport("shell32.dll")]
