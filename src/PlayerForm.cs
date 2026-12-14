@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -109,6 +110,9 @@ namespace YaytsePlayer
         private readonly MpvEngine _mpv = new MpvEngine();
         private readonly AudioSpectrumEngine _spectrum = new AudioSpectrumEngine();
         private readonly UpdateManager _updater;
+        private readonly CancellationTokenSource _tubeStop = new CancellationTokenSource();
+        private bool _tubeDownloading;
+        private string _tubeFile;
         private readonly bool _justUpdated;
 
         private Icon _videoIcon;
@@ -680,6 +684,7 @@ namespace YaytsePlayer
         private void PlayerForm_FormClosing(object sender, FormClosingEventArgs e)
         {
             _closing = true;
+            _tubeStop.Cancel();
             _resizeOverlayTimer.Dispose();
             _pipeRunning = false;
             try { _histWake.Set(); } catch { }
@@ -1620,6 +1625,95 @@ namespace YaytsePlayer
 
         // ============== WebView2 Bridge ==============
 
+        private const string TubeInstaller = "Yaytsatube-Setup.exe";
+        private const string TubeUrl = "https://github.com/7owori/yaytsatube/releases/latest/download/" + TubeInstaller;
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool WritePrivateProfileString(string section, string key, string value, string path);
+
+        // Keep incomplete downloads out of the way and never overwrite a previous installer.
+        internal static string SaveTubeInstaller(Stream input, long length, string folder,
+            IProgress<int> progress, CancellationToken stop)
+        {
+            const long limit = 512L * 1024 * 1024;
+            if (length > limit) throw new InvalidDataException();
+            Directory.CreateDirectory(folder);
+            string partial = Path.Combine(folder, TubeInstaller + "." + Guid.NewGuid().ToString("N") + ".part");
+            try
+            {
+                using (var file = new FileStream(partial, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var buffer = new byte[81920];
+                    int count, last = -1;
+                    while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        if (file.Length + count > limit) throw new InvalidDataException();
+                        file.Write(buffer, 0, count);
+                        int pct = length > 0 ? (int)Math.Min(99, file.Length * 100 / length) : -1;
+                        if (pct != last) { last = pct; progress.Report(pct); }
+                    }
+                    if ((length >= 0 && file.Length != length) || file.Length < 64) throw new InvalidDataException();
+                    file.Position = 0;
+                    using (var header = new BinaryReader(file, Encoding.UTF8, true))
+                    {
+                        if (header.ReadUInt16() != 0x5a4d) throw new InvalidDataException();
+                        file.Position = 0x3c;
+                        file.Position = header.ReadUInt32();
+                        if (header.ReadUInt32() != 0x4550) throw new InvalidDataException();
+                    }
+                }
+                // Preserve Windows' Internet zone for the downloaded executable.
+                if (!WritePrivateProfileString("ZoneTransfer", "ZoneId", "3", partial + ":Zone.Identifier"))
+                    throw new IOException("Unable to mark the installer as downloaded.");
+                for (int i = 0; i < 1000; i++)
+                {
+                    stop.ThrowIfCancellationRequested();
+                    string name = i == 0 ? TubeInstaller : "Yaytsatube-Setup (" + i + ").exe";
+                    string target = Path.Combine(folder, name);
+                    try { File.Move(partial, target); return target; }
+                    catch (IOException) { if (!File.Exists(target)) throw; }
+                }
+                throw new IOException("No available installer name.");
+            }
+            finally { try { File.Delete(partial); } catch { } }
+        }
+
+        private async void DownloadTube()
+        {
+            if (_tubeDownloading || _closing) return;
+            _tubeDownloading = true;
+            _tubeFile = null;
+            try
+            {
+                string folder = _webView.CoreWebView2.Profile.DefaultDownloadFolderPath;
+                var stop = _tubeStop.Token;
+                var progress = new Progress<int>(p => {
+                    if (!_closing && _tubeDownloading) PostJson(new { type = "tubeDownload", state = "loading", progress = p });
+                });
+                _tubeFile = await Task.Run(delegate
+                {
+                    var request = WebRequest.CreateHttp(TubeUrl);
+                    request.UserAgent = "YaytsePlayer/" + UpdateManager.AppVersion;
+                    request.Timeout = request.ReadWriteTimeout = 30000;
+                    using (stop.Register(request.Abort))
+                    using (var response = (HttpWebResponse)request.GetResponse())
+                    {
+                        if (response.StatusCode != HttpStatusCode.OK || response.ResponseUri.Scheme != Uri.UriSchemeHttps)
+                            throw new InvalidDataException();
+                        using (Stream input = response.GetResponseStream())
+                            return SaveTubeInstaller(input, response.ContentLength, folder, progress, stop);
+                    }
+                }, stop);
+            }
+            catch (Exception ex) { if (!_closing) Program.LogError("DownloadTube", ex); }
+            finally
+            {
+                _tubeDownloading = false;
+                if (!_closing) PostJson(new { type = "tubeDownload", state = _tubeFile == null ? "error" : "done" });
+            }
+        }
+
         private void WebView_WebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             try
@@ -1798,6 +1892,14 @@ namespace YaytsePlayer
                         break;
                     case "setSetting":
                         ApplySetting(ToStr(msg, "key"), msg.ContainsKey("value") ? msg["value"] : null);
+                        break;
+                    case "downloadTube":
+                        DownloadTube();
+                        break;
+                    case "showTubeFile":
+                        if (File.Exists(_tubeFile))
+                            Process.Start("explorer.exe", "/select,\"" + _tubeFile + "\"");
+                        else PostJson(new { type = "tubeDownload", state = "idle" });
                         break;
                     case "checkUpdate":
                         _updater.CheckOrInstallAsync(ToBool(msg, "apply"));
