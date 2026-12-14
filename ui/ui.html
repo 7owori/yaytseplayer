@@ -928,13 +928,17 @@ body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){disp
 .rzBtns{display:flex;gap:7px;margin-top:4px}
 .rzBtns .act{flex:1;height:35px;padding:0 10px;font-size:12.5px}
 
+body.booting #homeView,
+body.booting #controlsWrap,
+body.booting #audioView,
+body.booting #bottomScrim{display:none!important}
 @media (max-width:740px){
   #photoBar .photoCounter{display:none}
   #pZoomOut,#pZoomIn{display:none}
 }
 </style>
 </head>
-<body>
+<body class="booting">
 
 <!-- Shared flat monochrome fried-egg logos: optically centered Video (Play) + Audio (Note) -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -967,7 +971,7 @@ body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){disp
 </div>
 
 <!-- Home / Welcome Screen -->
-<div id="homeView">
+<div id="homeView" hidden>
   <div class="hero">
     <div id="heroEgg" onclick="eggBounce()" title="Тык!">
       <svg viewBox="0 0 128 128"><use href="#yaytseLogo"/></svg>
@@ -1235,7 +1239,7 @@ body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){disp
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.3 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.4 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1551,8 +1555,8 @@ let S = {
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, quickLook: true, filmstripOpen: false, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.7.3';
-let U = { state: 'idle', ver: '', currentVer: '1.7.3', progress: -1, error: '', autoReady: false };
+let appVersion = '1.7.4';
+let U = { state: 'idle', ver: '', currentVer: '1.7.4', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -1575,6 +1579,9 @@ let lastTracksRaw = '';
 let lastChaptersRaw = '';
 let hoveringControls = false;
 let afkTimer = null;
+let openingPhoto = location.search.includes('photo=1');
+let openingMedia = location.search.includes('file=1');
+let openingFallbackTimer = null;
 
 const I18N = {
   ru: {
@@ -2063,13 +2070,18 @@ function renderInfoPanel() {
 /* ===== Rendering State ===== */
 function renderState() {
   const playingMedia = !P.idle;
+  if (playingMedia) {
+    openingMedia = false;
+    clearTimeout(openingFallbackTimer);
+  }
+  const photoActive = typeof PH !== 'undefined' && PH.active;
   const isVideo = playingMedia && P.hasVideo;
-  const isAudio = playingMedia && !P.hasVideo;
+  const isAudio = playingMedia && !P.hasVideo && P.hasAudio;
 
   document.body.classList.toggle('videoMode', isVideo);
   document.body.classList.toggle('audioMode', isAudio);
   document.body.classList.toggle('singleItem', playlist.length <= 1);
-  $('homeView').hidden = playingMedia;
+  $('homeView').hidden = playingMedia || photoActive || openingPhoto || openingMedia;
   $('audioView').hidden = !isAudio;
   hit.style.pointerEvents = isVideo ? 'auto' : 'none';
   hit.classList.toggle('zoomable', isVideo && (P.zoomPct || 100) > 101);
@@ -3242,6 +3254,8 @@ function prefetchNeighborPhotos() {
 function handlePhotoPayload(m) {
   if (!m.active) {
     photoLoadSeq++;
+    openingPhoto = false;
+    document.body.classList.remove('booting');
     stopPhotoAnim();
     if (photoEditOpen) closePhotoEdit();
     closeResizeModal();
@@ -3282,8 +3296,12 @@ function handlePhotoPayload(m) {
     const finalize = () => {
       if (done || seq !== photoLoadSeq || !PH.active) return;
       done = true;
+      openingPhoto = false;
+      clearTimeout(openingFallbackTimer);
+      document.body.classList.remove('booting');
       document.body.classList.add('photoMode');
       photoView.hidden = false;
+      $('homeView').hidden = true;
       photoFitWindow(false);
       if (infoOpen) { renderInfoPanel(); computePhotoHistogram(); }
       if (photoEditOpen) { buildEditSrcCanvas(); renderEditPreview(true); }
@@ -3750,10 +3768,22 @@ window.chrome?.webview?.addEventListener('message', e => {
       playlistIndex = m.playlistIndex ?? -1;
       P = { ...P, ...(m.state || {}) };
       isFullscreen = !!m.fullscreen;
+      openingPhoto = !!m.openingPhoto;
+      openingMedia = !!m.openingMedia && P.idle;
+      clearTimeout(openingFallbackTimer);
+      if (openingPhoto || openingMedia) {
+        openingFallbackTimer = setTimeout(() => {
+          openingPhoto = false;
+          openingMedia = false;
+          document.body.classList.remove('booting');
+          renderState();
+        }, 1600);
+      }
       applyLang();
       renderSettings();
       renderPlaylist();
       renderState();
+      if (!openingPhoto) document.body.classList.remove('booting');
       if (m.update) renderUpdate(m.update, true);
       if (m.updated) setTimeout(() => showToast('✓ ' + tr('updDoneToast') + appVersion), 700);
       break;
@@ -3848,6 +3878,10 @@ window.chrome?.webview?.addEventListener('message', e => {
   }
 });
 
+if (!window.chrome?.webview) {
+  document.body.classList.remove('booting');
+  renderState();
+}
 send('ready');
 </script>
 </body>

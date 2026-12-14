@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -427,12 +428,19 @@ namespace YaytsePlayer
 
         private void ZoomAnimLoop()
         {
+            var sw = Stopwatch.StartNew();
             while (_running)
             {
                 _zoomWake.Wait(200);
                 _zoomWake.Reset();
+                long prevTicks = sw.ElapsedTicks;
                 while (_running)
                 {
+                    long nowTicks = sw.ElapsedTicks;
+                    double dt = Math.Max(0.004, Math.Min(0.05, (nowTicks - prevTicks) / (double)Stopwatch.Frequency));
+                    prevTicks = nowTicks;
+                    double k = 1.0 - Math.Exp(-19.0 * dt);
+
                     bool active = false;
                     lock (_lock)
                     {
@@ -440,27 +448,31 @@ namespace YaytsePlayer
                         double dz = CurrentZoom - _animZoom;
                         double dx = CurrentPanX - _animPanX;
                         double dy = CurrentPanY - _animPanY;
-                        bool zMove = Math.Abs(dz) > 0.0012;
-                        bool pMove = Math.Abs(dx) > 0.0006 || Math.Abs(dy) > 0.0006;
+                        bool zMove = Math.Abs(dz) > 0.001;
+                        bool pMove = Math.Abs(dx) > 0.0005 || Math.Abs(dy) > 0.0005;
                         if (zMove || pMove)
                         {
                             active = true;
-                            if (zMove)
+                            try
                             {
-                                _animZoom = Math.Abs(dz) < 0.003 ? CurrentZoom : (_animZoom + dz * 0.24);
-                                mpv_set_property_string(_ctx, ToUtf8Z("video-zoom"), ToUtf8Z(_animZoom.ToString("0.####", CultureInfo.InvariantCulture)));
+                                if (zMove)
+                                {
+                                    _animZoom = Math.Abs(dz) < 0.0025 ? CurrentZoom : (_animZoom + dz * k);
+                                    mpv_set_property_string(_ctx, ToUtf8Z("video-zoom"), ToUtf8Z(_animZoom.ToString("0.####", CultureInfo.InvariantCulture)));
+                                }
+                                if (pMove)
+                                {
+                                    _animPanX = Math.Abs(dx) < 0.0012 ? CurrentPanX : (_animPanX + dx * k);
+                                    _animPanY = Math.Abs(dy) < 0.0012 ? CurrentPanY : (_animPanY + dy * k);
+                                    mpv_set_property_string(_ctx, ToUtf8Z("video-pan-x"), ToUtf8Z(_animPanX.ToString("0.#####", CultureInfo.InvariantCulture)));
+                                    mpv_set_property_string(_ctx, ToUtf8Z("video-pan-y"), ToUtf8Z(_animPanY.ToString("0.#####", CultureInfo.InvariantCulture)));
+                                }
                             }
-                            if (pMove)
-                            {
-                                _animPanX = Math.Abs(dx) < 0.0015 ? CurrentPanX : (_animPanX + dx * 0.26);
-                                _animPanY = Math.Abs(dy) < 0.0015 ? CurrentPanY : (_animPanY + dy * 0.26);
-                                mpv_set_property_string(_ctx, ToUtf8Z("video-pan-x"), ToUtf8Z(_animPanX.ToString("0.#####", CultureInfo.InvariantCulture)));
-                                mpv_set_property_string(_ctx, ToUtf8Z("video-pan-y"), ToUtf8Z(_animPanY.ToString("0.#####", CultureInfo.InvariantCulture)));
-                            }
+                            catch { }
                         }
                     }
                     if (!active) break;
-                    Thread.Sleep(12);
+                    Thread.Sleep(8);
                 }
             }
         }
@@ -526,6 +538,7 @@ namespace YaytsePlayer
         public void LoadFile(string filePath, double startSeconds)
         {
             CurrentPath = filePath ?? "";
+            IsIdle = false;
             _pendingStartSeconds = startSeconds > 3 ? startSeconds : 0;
             _eofFiredForCurrent = false;
             _metaDirty = true;

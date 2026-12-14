@@ -651,7 +651,10 @@ namespace YaytsePlayer
                     if (_mpvReady) QueueUiPush();
                 };
 
-                core.Navigate("https://app.yaytseplayer/ui.html");
+                string navUrl = "https://app.yaytseplayer/ui.html";
+                if (_isPhotoMode) navUrl += "?photo=1";
+                else if (_playlist.Count > 0 || (_mpvReady && !_mpv.IsIdle)) navUrl += "?file=1";
+                core.Navigate(navUrl);
             }
             catch (Exception ex)
             {
@@ -2028,7 +2031,9 @@ namespace YaytsePlayer
                 playlist = _playlist,
                 playlistIndex = _playlistIndex,
                 state = _mpvReady ? _mpv.GetSnapshot() : new MpvStateSnapshot(),
-                fullscreen = _isFullscreen
+                fullscreen = _isFullscreen,
+                openingPhoto = _isPhotoMode,
+                openingMedia = !_isPhotoMode && (_playlist.Count > 0 || (_mpvReady && !_mpv.IsIdle))
             });
             if (_isPhotoMode) PushPhotoState(true);
         }

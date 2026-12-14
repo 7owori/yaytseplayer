@@ -531,6 +531,33 @@ namespace YaytsePlayer
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr hObject);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFOHEADER
+        {
+            public uint biSize;
+            public int biWidth;
+            public int biHeight;
+            public ushort biPlanes;
+            public ushort biBitCount;
+            public uint biCompression;
+            public uint biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public uint biClrUsed;
+            public uint biClrImportant;
+        }
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint iUsage, out IntPtr ppvBits, IntPtr hSection, uint dwOffset);
+
+        // Persistent zero-allocation DIBSection surface (eliminates 4MB Bitmap/GetHbitmap allocs every 16ms frame!)
+        private IntPtr _memDc = IntPtr.Zero;
+        private IntPtr _hDib = IntPtr.Zero;
+        private IntPtr _oldBmp = IntPtr.Zero;
+        private IntPtr _dibBits = IntPtr.Zero;
+        private Bitmap _surfaceBmp = null;
+        private int _surfW = 0, _surfH = 0;
+
         public QuickLookHudForm()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -549,18 +576,67 @@ namespace YaytsePlayer
             }
         }
 
-        public void PresentBitmap(Bitmap bmp, int screenX, int screenY)
+        private void ReleaseSurface()
         {
-            if (IsDisposed || !IsHandleCreated || bmp == null) return;
+            if (_surfaceBmp != null) { try { _surfaceBmp.Dispose(); } catch { } _surfaceBmp = null; }
+            if (_memDc != IntPtr.Zero && _oldBmp != IntPtr.Zero) { SelectObject(_memDc, _oldBmp); _oldBmp = IntPtr.Zero; }
+            if (_hDib != IntPtr.Zero) { DeleteObject(_hDib); _hDib = IntPtr.Zero; }
+            if (_memDc != IntPtr.Zero) { DeleteDC(_memDc); _memDc = IntPtr.Zero; }
+            _dibBits = IntPtr.Zero;
+            _surfW = 0; _surfH = 0;
+        }
+
+        private bool EnsureSurface(IntPtr screenDc, int w, int h)
+        {
+            if (w == _surfW && h == _surfH && _surfaceBmp != null && _memDc != IntPtr.Zero && _hDib != IntPtr.Zero)
+                return true;
+            ReleaseSurface();
+            _memDc = CreateCompatibleDC(screenDc);
+            if (_memDc == IntPtr.Zero) return false;
+
+            var bih = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER)),
+                biWidth = w,
+                biHeight = -h, // top-down 32bpp PBGRA matching Bitmap stride directly!
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0
+            };
+            _hDib = CreateDIBSection(screenDc, ref bih, 0, out _dibBits, IntPtr.Zero, 0);
+            if (_hDib == IntPtr.Zero || _dibBits == IntPtr.Zero)
+            {
+                ReleaseSurface();
+                return false;
+            }
+            _oldBmp = SelectObject(_memDc, _hDib);
+            _surfaceBmp = new Bitmap(w, h, w * 4, PixelFormat.Format32bppPArgb, _dibBits);
+            _surfaceBmp.SetResolution(96, 96);
+            _surfW = w; _surfH = h;
+            return true;
+        }
+
+        public void RenderAndPresent(int w, int h, int screenX, int screenY, bool clearTransparent, Action<Graphics> paint)
+        {
+            if (IsDisposed || !IsHandleCreated || w < 1 || h < 1 || paint == null) return;
             IntPtr screenDc = GetDC(IntPtr.Zero);
-            IntPtr memDc = CreateCompatibleDC(screenDc);
-            IntPtr hBitmap = IntPtr.Zero;
-            IntPtr oldBmp = IntPtr.Zero;
             try
             {
-                hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
-                oldBmp = SelectObject(memDc, hBitmap);
-                var sz = new SIZE { cx = bmp.Width, cy = bmp.Height };
+                if (!EnsureSurface(screenDc, w, h)) return;
+                using (var g = Graphics.FromImage(_surfaceBmp))
+                {
+                    if (clearTransparent)
+                    {
+                        g.CompositingMode = CompositingMode.SourceCopy;
+                        g.Clear(Color.Transparent);
+                    }
+                    g.CompositingMode = CompositingMode.SourceOver;
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    paint(g);
+                }
+                var sz = new SIZE { cx = w, cy = h };
                 var src = new POINT { X = 0, Y = 0 };
                 var dst = new POINT { X = screenX, Y = screenY };
                 var blend = new BLENDFUNCTION
@@ -570,16 +646,19 @@ namespace YaytsePlayer
                     SourceConstantAlpha = 255,
                     AlphaFormat = AC_SRC_ALPHA
                 };
-                UpdateLayeredWindow(Handle, screenDc, ref dst, ref sz, memDc, ref src, 0, ref blend, ULW_ALPHA);
+                UpdateLayeredWindow(Handle, screenDc, ref dst, ref sz, _memDc, ref src, 0, ref blend, ULW_ALPHA);
             }
             catch { }
             finally
             {
-                if (oldBmp != IntPtr.Zero) SelectObject(memDc, oldBmp);
-                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
-                DeleteDC(memDc);
                 ReleaseDC(IntPtr.Zero, screenDc);
             }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            ReleaseSurface();
+            base.Dispose(disposing);
         }
     }
 
@@ -718,7 +797,13 @@ namespace YaytsePlayer
         private bool _isAudioMode = false;
         private bool _isPhotoMode = false;
         private Bitmap _photoBmp = null;
+        private Bitmap _photoFastBmp = null; // Pre-downscaled <=1600px mipmap for locked 60 FPS zoom on 25MP+ photos!
         private string _photoBmpPath = "";
+        private bool _photoAnimating = false;
+        private readonly Stopwatch _animSw = Stopwatch.StartNew();
+        private long _lastAnimTicks = 0;
+        private bool _settingsSaveDirty = false;
+        private int _settingsSaveAtTick = 0;
         private Bitmap _videoHoldBmp = null;
         private bool _waitingVideoFirstFrame = false;
         private int _videoRevealAtTick = 0;
@@ -1003,8 +1088,60 @@ namespace YaytsePlayer
             }
         }
 
+        private void DisposeFastPhotoBitmap()
+        {
+            if (_photoFastBmp != null)
+            {
+                try { _photoFastBmp.Dispose(); } catch { }
+                _photoFastBmp = null;
+            }
+        }
+
+        private void RebuildFastPhotoMipmap(Bitmap src)
+        {
+            DisposeFastPhotoBitmap();
+            if (src == null) return;
+            const int MaxMip = 1600;
+            if (src.Width <= MaxMip && src.Height <= MaxMip) return;
+            try
+            {
+                double sc = Math.Min((double)MaxMip / src.Width, (double)MaxMip / src.Height);
+                int mw = Math.Max(1, (int)Math.Round(src.Width * sc));
+                int mh = Math.Max(1, (int)Math.Round(src.Height * sc));
+                var mip = new Bitmap(mw, mh, PixelFormat.Format32bppPArgb);
+                mip.SetResolution(96, 96);
+                using (var g = Graphics.FromImage(mip))
+                {
+                    g.CompositingMode = CompositingMode.SourceCopy;
+                    g.InterpolationMode = InterpolationMode.Bilinear;
+                    g.PixelOffsetMode = PixelOffsetMode.HighSpeed;
+                    g.DrawImage(src, 0, 0, mw, mh);
+                }
+                _photoFastBmp = mip;
+            }
+            catch { }
+        }
+
+        private void ScheduleSettingsSave()
+        {
+            _settingsSaveDirty = true;
+            _settingsSaveAtTick = Environment.TickCount + 450;
+        }
+
+        private void FlushSettingsSave(bool asyncWrite)
+        {
+            if (!_settingsSaveDirty) return;
+            _settingsSaveDirty = false;
+            var snapshot = _settings;
+            if (asyncWrite)
+                ThreadPool.QueueUserWorkItem(delegate { try { SettingsStore.Save(snapshot); } catch { } });
+            else
+                try { SettingsStore.Save(snapshot); } catch { }
+        }
+
         private void DisposePhotoBitmap()
         {
+            DisposeFastPhotoBitmap();
             if (_photoBmp != null)
             {
                 try { _photoBmp.Dispose(); } catch { }
@@ -1168,6 +1305,9 @@ namespace YaytsePlayer
             var prevPath = _photoBmpPath;
             _photoBmp = bmp;
             _photoBmpPath = filePath;
+            RebuildFastPhotoMipmap(bmp);
+            _photoAnimating = false;
+            _lastAnimTicks = 0;
             _isPhotoMode = true;
             _isAudioMode = false;
             _waitingVideoFirstFrame = false;
@@ -1213,6 +1353,7 @@ namespace YaytsePlayer
                 DisposeHoldBitmap();
                 if (_photoBmp != null)
                 {
+                    DisposeFastPhotoBitmap();
                     StorePhotoInCache(_photoBmpPath, _photoBmp);
                     _photoBmp = null;
                     _photoBmpPath = "";
@@ -1237,6 +1378,7 @@ namespace YaytsePlayer
             {
                 if (_isPhotoMode && _photoBmp != null)
                 {
+                    DisposeFastPhotoBitmap();
                     _videoHoldBmp = _photoBmp;
                     _photoBmp = null;
                     _photoBmpPath = "";
@@ -1454,6 +1596,7 @@ namespace YaytsePlayer
             DisposeHoldBitmap();
             DisposePhotoBitmap();
             ClearPhotoCache();
+            FlushSettingsSave(false);
             _isPhotoMode = false;
 
             if (_hud != null && !_hud.IsDisposed) _hud.Hide();
@@ -1516,13 +1659,15 @@ namespace YaytsePlayer
         private void ResetQuickLookZoom(bool showOsd)
         {
             _settings.quickLookZoom = 0.0;
-            SettingsStore.Save(_settings);
+            ScheduleSettingsSave();
             if (_isPhotoMode)
             {
                 _photoActualSize = false;
                 _tgtPhotoZoom = 1.0;
                 _tgtPhotoPanX = 0f;
                 _tgtPhotoPanY = 0f;
+                _lastAnimTicks = _animSw.ElapsedTicks;
+                if (_renderTimer.Interval != 10) _renderTimer.Interval = 10;
                 if (showOsd) ShowOsd(_settings.lang == "en" ? "Fit to window" : "По размеру окна");
             }
             else if (_mpvReady)
@@ -1932,6 +2077,7 @@ namespace YaytsePlayer
                     _photoPanY += dy;
                     _tgtPhotoPanX = _photoPanX;
                     _tgtPhotoPanY = _photoPanY;
+                    if (_renderTimer.Interval != 10) _renderTimer.Interval = 10;
                     _forceRepaint = true;
                 }
                 else if (_mpvReady)
@@ -2053,6 +2199,7 @@ namespace YaytsePlayer
             _movingWindow = false;
             _panningVideo = false;
             _didDrag = false;
+            if (wasPan && _isPhotoMode) _forceRepaint = true; // Render crisp final HighQualityBicubic frame after pan!
 
             // Simple click on video or audio disc toggles play/pause!
             if (!_isPhotoMode && !wasDrag && (wasMove || wasPan) && !_rcTopBar.Contains(e.Location) && !_rcBottomBar.Contains(e.Location))
@@ -2094,11 +2241,31 @@ namespace YaytsePlayer
                     _photoZoom = _tgtPhotoZoom = fit > 0 ? curEff / fit : 1.0;
                     _photoActualSize = false;
                 }
-                double factor = Math.Pow(1.0014, Math.Max(-240, Math.Min(240, e.Delta)));
-                _tgtPhotoZoom = Math.Max(0.25, Math.Min(12.0, _tgtPhotoZoom * factor));
-                if (Math.Abs(_tgtPhotoZoom - 1.0) < 0.045) { _tgtPhotoZoom = 1.0; _tgtPhotoPanX = 0; _tgtPhotoPanY = 0; }
+                double oldZ = Math.Max(1e-5, _tgtPhotoZoom);
+                double factor = Math.Pow(1.0018, Math.Max(-240, Math.Min(240, e.Delta)));
+                double nextZ = Math.Max(0.25, Math.Min(16.0, oldZ * factor));
+                if (Math.Abs(nextZ - 1.0) < 0.045)
+                {
+                    nextZ = 1.0;
+                    _tgtPhotoPanX = 0f;
+                    _tgtPhotoPanY = 0f;
+                }
+                else
+                {
+                    // Anchor zoom smoothly around cursor position with zero drift!
+                    float cx = e.X - ClientSize.Width * 0.5f;
+                    float cy = e.Y - ClientSize.Height * 0.5f;
+                    float ratio = (float)(nextZ / oldZ);
+                    _tgtPhotoPanX = cx - (cx - _tgtPhotoPanX) * ratio;
+                    _tgtPhotoPanY = cy - (cy - _tgtPhotoPanY) * ratio;
+                }
+                _tgtPhotoZoom = nextZ;
+                if (!_photoAnimating) _lastAnimTicks = _animSw.ElapsedTicks;
+                _photoAnimating = true;
+                if (_renderTimer.Interval != 10) _renderTimer.Interval = 10;
+
                 _settings.quickLookZoom = Math.Round(Math.Log(_tgtPhotoZoom, 2.0), 3);
-                SettingsStore.Save(_settings);
+                ScheduleSettingsSave();
                 bool swp = (_photoRotate % 180) != 0;
                 double fitS = _photoBmp != null ? Math.Min((double)ClientSize.Width / (swp ? _photoBmp.Height : _photoBmp.Width), (double)ClientSize.Height / (swp ? _photoBmp.Width : _photoBmp.Height)) : 1.0;
                 ShowOsd("Зум: " + Math.Round(fitS * _tgtPhotoZoom * 100) + "%");
@@ -2110,13 +2277,15 @@ namespace YaytsePlayer
             {
                 _mpv.SetVolume(_mpv.CurrentVolume + (e.Delta > 0 ? 5 : -5), false);
                 _settings.volume = _mpv.CurrentVolume;
+                ScheduleSettingsSave();
                 ShowOsd("Громкость: " + Math.Round(_mpv.CurrentVolume) + "%");
             }
             else
             {
-                double nz = _mpv.AdjustZoom(e.Delta > 0 ? 0.14 : -0.14);
+                double delta = (Math.Max(-240, Math.Min(240, e.Delta)) / 120.0) * 0.16;
+                double nz = _mpv.AdjustZoom(delta);
                 _settings.quickLookZoom = Math.Round(nz, 3);
-                SettingsStore.Save(_settings);
+                ScheduleSettingsSave();
                 int pct = (int)Math.Round(Math.Pow(2.0, nz) * 100);
                 ShowOsd("Зум: " + pct + "%");
             }
@@ -2237,30 +2406,48 @@ namespace YaytsePlayer
                 }
             }
 
+            if (_settingsSaveDirty && unchecked(now - _settingsSaveAtTick) >= 0)
+                FlushSettingsSave(true);
+
             if (_isPhotoMode)
             {
-                bool anim = false;
+                bool wasAnimating = _photoAnimating;
                 double dz = _tgtPhotoZoom - _photoZoom;
                 float dpx = _tgtPhotoPanX - _photoPanX;
                 float dpy = _tgtPhotoPanY - _photoPanY;
-                if (Math.Abs(dz) > 0.002)
+                bool zMoving = Math.Abs(dz) / Math.Max(1e-4, _tgtPhotoZoom) > 0.0012;
+                bool pMoving = Math.Abs(dpx) > 0.25f || Math.Abs(dpy) > 0.25f;
+
+                if (zMoving || pMoving)
                 {
-                    _photoZoom = Math.Abs(dz) < 0.004 ? _tgtPhotoZoom : (_photoZoom + dz * 0.28);
-                    anim = true;
+                    long nowTicks = _animSw.ElapsedTicks;
+                    double dt = _lastAnimTicks > 0 ? Math.Max(0.004, Math.Min(0.05, (nowTicks - _lastAnimTicks) / (double)Stopwatch.Frequency)) : 0.016;
+                    _lastAnimTicks = nowTicks;
+                    double k = 1.0 - Math.Exp(-20.0 * dt);
+                    _photoZoom += dz * k;
+                    _photoPanX += (float)(dpx * k);
+                    _photoPanY += (float)(dpy * k);
+                    _photoAnimating = true;
+                    _forceRepaint = true;
                 }
-                if (Math.Abs(dpx) > 0.3f || Math.Abs(dpy) > 0.3f)
+                else if (wasAnimating)
                 {
-                    _photoPanX = Math.Abs(dpx) < 0.6f ? _tgtPhotoPanX : (_photoPanX + dpx * 0.28f);
-                    _photoPanY = Math.Abs(dpy) < 0.6f ? _tgtPhotoPanY : (_photoPanY + dpy * 0.28f);
-                    anim = true;
+                    _photoZoom = _tgtPhotoZoom;
+                    _photoPanX = _tgtPhotoPanX;
+                    _photoPanY = _tgtPhotoPanY;
+                    _photoAnimating = false;
+                    _lastAnimTicks = 0;
+                    _forceRepaint = true; // Crisp final HighQualityBicubic frame!
                 }
-                int targetInt = (anim || _waitingVideoFirstFrame) ? 16 : 33;
+
+                int targetInt = (_photoAnimating || _panningVideo || _waitingVideoFirstFrame) ? 10 : 33;
                 if (_renderTimer.Interval != targetInt) _renderTimer.Interval = targetInt;
-                if (anim) _forceRepaint = true;
             }
-            else if (!_waitingVideoFirstFrame && _renderTimer.Interval != 33)
+            else
             {
-                _renderTimer.Interval = 33;
+                _photoAnimating = false;
+                if (!_waitingVideoFirstFrame && _renderTimer.Interval != 33)
+                    _renderTimer.Interval = 33;
             }
 
             if (_isAudioMode)
@@ -2329,41 +2516,73 @@ namespace YaytsePlayer
             if (!osdActive && !string.IsNullOrEmpty(_osdText))
                 osdActive = unchecked(Environment.TickCount - _osdUntilTick) < 0;
 
-            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb))
-            using (var g = Graphics.FromImage(bmp))
+            bool clearTransparent = !_isAudioMode && !_isPhotoMode && _videoHoldBmp == null;
+            _hud.RenderAndPresent(w, h, pt.X, pt.Y, clearTransparent, delegate(Graphics g)
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-
                 if (_isAudioMode)
                     DrawAudioCard(g, w, h, snap, osdActive);
                 else if (_isPhotoMode)
                     DrawPhotoView(g, w, h, osdActive);
                 else
                     DrawVideoHud(g, w, h, snap, osdActive);
-
-                _hud.PresentBitmap(bmp, pt.X, pt.Y);
-            }
+            });
         }
 
         private void DrawPhotoView(Graphics g, int w, int h, bool osdActive)
         {
+            g.CompositingMode = CompositingMode.SourceCopy;
             using (var bgBr = new SolidBrush(Color.FromArgb(255, 20, 20, 20)))
                 g.FillRectangle(bgBr, 0, 0, w, h);
+            g.CompositingMode = CompositingMode.SourceOver;
 
             if (_photoBmp != null)
             {
                 double eff = GetEffectivePhotoScale();
+                bool interactive = _photoAnimating || _panningVideo;
+                double mipRatio = _photoFastBmp != null ? ((double)_photoFastBmp.Width / _photoBmp.Width) : 0.0;
+                bool useMip = _photoFastBmp != null && eff <= mipRatio * (interactive ? 1.65 : 1.12);
+                Bitmap srcBmp = useMip ? _photoFastBmp : _photoBmp;
+                double s = useMip ? (eff / mipRatio) : eff;
+
                 var st = g.Save();
-                g.InterpolationMode = eff >= 4.0 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.TranslateTransform(w / 2f + _photoPanX, h / 2f + _photoPanY);
-                if (_photoFlipH || _photoFlipV) g.ScaleTransform(_photoFlipH ? -1f : 1f, _photoFlipV ? -1f : 1f);
-                if (_photoRotate != 0) g.RotateTransform(_photoRotate);
-                float dw = (float)(_photoBmp.Width * eff);
-                float dh = (float)(_photoBmp.Height * eff);
-                g.DrawImage(_photoBmp, -dw / 2f, -dh / 2f, dw, dh);
+                if (eff >= 4.0 || interactive)
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                else
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.CompositingQuality = interactive ? CompositingQuality.HighSpeed : CompositingQuality.HighQuality;
+                g.PixelOffsetMode = interactive ? PixelOffsetMode.HighSpeed : PixelOffsetMode.HighQuality;
+
+                if (_photoRotate == 0 && !_photoFlipH && !_photoFlipV)
+                {
+                    // Viewport-clipped draw: ONLY resamples visible pixels (up to 400x faster when zoomed into 25MP photos!)
+                    double imgL = (w * 0.5 + _photoPanX) - (srcBmp.Width * s * 0.5);
+                    double imgT = (h * 0.5 + _photoPanY) - (srcBmp.Height * s * 0.5);
+                    double dstL = Math.Max(0.0, imgL);
+                    double dstT = Math.Max(0.0, imgT);
+                    double dstR = Math.Min((double)w, imgL + srcBmp.Width * s);
+                    double dstB = Math.Min((double)h, imgT + srcBmp.Height * s);
+                    if (dstR > dstL + 0.5 && dstB > dstT + 0.5)
+                    {
+                        float srcL = (float)Math.Max(0.0, (dstL - imgL) / s);
+                        float srcT = (float)Math.Max(0.0, (dstT - imgT) / s);
+                        float srcW = (float)Math.Min(srcBmp.Width - srcL, (dstR - dstL) / s);
+                        float srcH = (float)Math.Min(srcBmp.Height - srcT, (dstB - dstT) / s);
+                        g.DrawImage(
+                            srcBmp,
+                            new RectangleF((float)dstL, (float)dstT, (float)(dstR - dstL), (float)(dstB - dstT)),
+                            new RectangleF(srcL, srcT, Math.Max(0.5f, srcW), Math.Max(0.5f, srcH)),
+                            GraphicsUnit.Pixel);
+                    }
+                }
+                else
+                {
+                    g.TranslateTransform(w / 2f + _photoPanX, h / 2f + _photoPanY);
+                    if (_photoFlipH || _photoFlipV) g.ScaleTransform(_photoFlipH ? -1f : 1f, _photoFlipV ? -1f : 1f);
+                    if (_photoRotate != 0) g.RotateTransform(_photoRotate);
+                    float dw = (float)(srcBmp.Width * s);
+                    float dh = (float)(srcBmp.Height * s);
+                    g.DrawImage(srcBmp, -dw / 2f, -dh / 2f, dw, dh);
+                }
                 g.Restore(st);
             }
 

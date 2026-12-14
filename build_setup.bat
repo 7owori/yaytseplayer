@@ -37,7 +37,7 @@ powershell -NoProfile -Command ^
   "Copy-Item 'ui\fonts\*.ttf' ($upd + '\ui\fonts'); " ^
   "[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, 'installer\payload.zip', [System.IO.Compression.CompressionLevel]::Optimal, $false); " ^
   "[System.IO.Compression.ZipFile]::CreateFromDirectory($upd, 'YaytsePlayer-Update.zip', [System.IO.Compression.CompressionLevel]::Optimal, $false); " ^
-  "Remove-Item $stage, $upd -Recurse -Force"
+  "Remove-Item $stage, $upd -Recurse -Force -ErrorAction SilentlyContinue"
 if errorlevel 1 exit /b 1
 
 echo [4/5] Building YaytsePlayer-Setup.exe...
