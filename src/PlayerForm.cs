@@ -155,6 +155,8 @@ namespace YaytsePlayer
 
         private readonly Timer _posSaveTimer = new Timer { Interval = 5000 };
         private bool _uiUpdateQueued = false;
+        private bool _pendingStopMpvOnPhotoReady = false;
+        private bool _pendingExitPhotoOnPlayback = false;
 
         public PlayerForm(string[] args)
         {
@@ -412,6 +414,7 @@ namespace YaytsePlayer
                 _mpv.FileLoaded += OnMpvFileLoaded;
                 _mpv.EndFile += OnMpvEndFile;
                 _mpv.VideoReconfig += OnMpvVideoReconfig;
+                _mpv.PlaybackRestart += OnMpvPlaybackRestart;
                 _mpv.Initialize(wid, _settings);
                 _mpv.SetProperty("background-color", "#000000");
                 _mpvReady = true;
@@ -954,11 +957,28 @@ namespace YaytsePlayer
         {
             if (string.IsNullOrEmpty(firstPath) || !File.Exists(firstPath)) return;
 
-            // Stop video/audio cleanly so nothing plays behind the photo and no handles stay locked
+            // Pause video/audio behind incoming photo; stop mpv once WebView2 paints the decoded photo -> ZERO black flash!
+            _pendingExitPhotoOnPlayback = false;
             if (_mpvReady && !_mpv.IsIdle)
             {
                 SaveCurrentPosition(false);
-                _mpv.Stop();
+                if (_webReady)
+                {
+                    _mpv.SetPaused(true);
+                    _pendingStopMpvOnPhotoReady = true;
+                    var fallbackTimer = new Timer { Interval = 450 };
+                    fallbackTimer.Tick += delegate
+                    {
+                        fallbackTimer.Stop();
+                        fallbackTimer.Dispose();
+                        CompletePendingMpvStopForPhoto();
+                    };
+                    fallbackTimer.Start();
+                }
+                else
+                {
+                    _mpv.Stop();
+                }
             }
             if (_audioSpectrumActive)
             {
@@ -1008,6 +1028,32 @@ namespace YaytsePlayer
             _isPhotoMode = true;
             _photoListDirty = true;
             SelectPhotoIndex(_photoIndex);
+        }
+
+        private void CompletePendingMpvStopForPhoto()
+        {
+            if (!_pendingStopMpvOnPhotoReady) return;
+            _pendingStopMpvOnPhotoReady = false;
+            if (_isPhotoMode && _mpvReady && !_mpv.IsIdle)
+            {
+                try { _mpv.Stop(); } catch { }
+            }
+        }
+
+        private void OnMpvPlaybackRestart()
+        {
+            if (!_pendingExitPhotoOnPlayback || IsDisposed) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (!_pendingExitPhotoOnPlayback || IsDisposed) return;
+                    _pendingExitPhotoOnPlayback = false;
+                    ExitPhotoMode(true);
+                    QueueUiPush();
+                });
+            }
+            catch { }
         }
 
         private void ExitPhotoMode(bool notifyUi)
@@ -1294,7 +1340,29 @@ namespace YaytsePlayer
             }
             if (_isPhotoMode && replacePlaylist)
             {
-                ExitPhotoMode(true);
+                if (IsAudioOnlyExt(files[0]) || !_webReady)
+                {
+                    _pendingExitPhotoOnPlayback = false;
+                    ExitPhotoMode(true);
+                }
+                else
+                {
+                    // Keep photo displayed until libmpv renders frame 1 of the incoming video -> ZERO black flash!
+                    _pendingExitPhotoOnPlayback = true;
+                    var t = new Timer { Interval = 1200 };
+                    t.Tick += delegate
+                    {
+                        t.Stop();
+                        t.Dispose();
+                        if (_pendingExitPhotoOnPlayback && !IsDisposed)
+                        {
+                            _pendingExitPhotoOnPlayback = false;
+                            ExitPhotoMode(true);
+                            QueueUiPush();
+                        }
+                    };
+                    t.Start();
+                }
             }
 
             if (replacePlaylist)
@@ -1729,6 +1797,9 @@ namespace YaytsePlayer
                     case "setInfoOpen":
                         _histogramOpen = ToBool(msg, "open");
                         if (_histogramOpen) _histWake.Set();
+                        break;
+                    case "photoReady":
+                        CompletePendingMpvStopForPhoto();
                         break;
                     case "photoSelect":
                         SelectPhotoIndex(ToInt(msg, "index"));

@@ -124,6 +124,18 @@ namespace YaytsePlayer
                 || ext == ".ico" || ext == ".gif";
         }
 
+        public static bool IsWicImageExt(string path)
+        {
+            var ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
+            return ext == ".webp" || ext == ".avif" || ext == ".heic" || ext == ".heif"
+                || ext == ".jxl" || ext == ".wdp" || ext == ".hdp";
+        }
+
+        public static bool IsNativePhotoDecodable(string path)
+        {
+            return IsGdiStaticDecodable(path) || IsWicImageExt(path);
+        }
+
         public static void ApplyExifOrientation(Image img)
         {
             if (img == null) return;
@@ -169,13 +181,175 @@ namespace YaytsePlayer
             }
         }
 
-        public static Bitmap LoadBitmapUnlocked(string path, out bool isAnimated)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static Bitmap TryLoadBitmapViaWic(byte[] bytes, out bool isAnimated)
         {
             isAnimated = false;
             try
             {
-                var bytes = ReadFileUnlocked(path);
+                using (var ms = new MemoryStream(bytes, false))
+                {
+                    var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                        ms,
+                        System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                        System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                    if (decoder == null || decoder.Frames == null || decoder.Frames.Count == 0)
+                        return null;
+                    if (decoder.Frames.Count > 1)
+                    {
+                        isAnimated = true;
+                        return null;
+                    }
+
+                    var frame = decoder.Frames[0];
+                    int orient = 1;
+                    try
+                    {
+                        var md = frame.Metadata as System.Windows.Media.Imaging.BitmapMetadata;
+                        if (md != null)
+                        {
+                            object val = null;
+                            if (md.ContainsQuery("/app1/ifd/{ushort=274}")) val = md.GetQuery("/app1/ifd/{ushort=274}");
+                            else if (md.ContainsQuery("/ifd/{ushort=274}")) val = md.GetQuery("/ifd/{ushort=274}");
+                            else if (md.ContainsQuery("System.Photo.Orientation")) val = md.GetQuery("System.Photo.Orientation");
+                            if (val != null) orient = Convert.ToInt32(val);
+                        }
+                    }
+                    catch { }
+
+                    System.Windows.Media.Imaging.BitmapSource src = frame;
+                    if (src.Format != System.Windows.Media.PixelFormats.Pbgra32)
+                    {
+                        var conv = new System.Windows.Media.Imaging.FormatConvertedBitmap();
+                        conv.BeginInit();
+                        conv.Source = src;
+                        conv.DestinationFormat = System.Windows.Media.PixelFormats.Pbgra32;
+                        conv.EndInit();
+                        src = conv;
+                    }
+
+                    int w = src.PixelWidth;
+                    int h = src.PixelHeight;
+                    if (w <= 0 || h <= 0) return null;
+
+                    var bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
+                    bmp.SetResolution(96, 96);
+                    var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+                    try
+                    {
+                        src.CopyPixels(System.Windows.Int32Rect.Empty, bd.Scan0, bd.Stride * h, bd.Stride);
+                    }
+                    finally
+                    {
+                        bmp.UnlockBits(bd);
+                    }
+                    if (orient != 1) ApplyExifOrientationValue(bmp, orient);
+                    return bmp;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static bool TryReadWicMeta(byte[] bytes, ImageMetaInfo meta)
+        {
+            try
+            {
+                using (var ms = new MemoryStream(bytes, false))
+                {
+                    var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                        ms,
+                        System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation,
+                        System.Windows.Media.Imaging.BitmapCacheOption.None);
+                    if (decoder == null || decoder.Frames == null || decoder.Frames.Count == 0) return false;
+                    var f = decoder.Frames[0];
+                    int w = f.PixelWidth, h = f.PixelHeight;
+                    try
+                    {
+                        var md = f.Metadata as System.Windows.Media.Imaging.BitmapMetadata;
+                        if (md != null)
+                        {
+                            object val = null;
+                            if (md.ContainsQuery("/app1/ifd/{ushort=274}")) val = md.GetQuery("/app1/ifd/{ushort=274}");
+                            else if (md.ContainsQuery("/ifd/{ushort=274}")) val = md.GetQuery("/ifd/{ushort=274}");
+                            if (val != null)
+                            {
+                                int o = Convert.ToInt32(val);
+                                if (o >= 5 && o <= 8) { int tmp = w; w = h; h = tmp; }
+                            }
+                        }
+                    }
+                    catch { }
+                    meta.width = w;
+                    meta.height = h;
+                    int bpp = f.Format.BitsPerPixel;
+                    meta.pixelFormat = bpp >= 32 ? ("RGBA · " + bpp + "-bit") : (bpp >= 24 ? ("RGB · " + bpp + "-bit") : (bpp + "-bit"));
+                    return w > 0 && h > 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static Bitmap TryGetShellBitmap(string path, int maxSide)
+        {
+            IShellItemImageFactory factory = null;
+            IntPtr hbm = IntPtr.Zero;
+            try
+            {
+                Guid iid = IID_IShellItemImageFactory;
+                int hr = SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory);
+                if (hr != 0 || factory == null) return null;
+
+                var sz = new WinSize { cx = maxSide, cy = maxSide };
+                hr = factory.GetImage(sz, 0x09, out hbm);
+                if (hr != 0 || hbm == IntPtr.Zero) hr = factory.GetImage(sz, 0x08, out hbm);
+                if (hr != 0 || hbm == IntPtr.Zero) return null;
+
+                using (var raw = Image.FromHbitmap(hbm))
+                {
+                    var bmp = new Bitmap(raw.Width, raw.Height, PixelFormat.Format32bppPArgb);
+                    bmp.SetResolution(96, 96);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.CompositingMode = CompositingMode.SourceCopy;
+                        g.DrawImage(raw, 0, 0, raw.Width, raw.Height);
+                    }
+                    return bmp;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (hbm != IntPtr.Zero) try { DeleteObject(hbm); } catch { }
+                if (factory != null) try { Marshal.ReleaseComObject(factory); } catch { }
+            }
+        }
+
+        public static Bitmap LoadBitmapUnlocked(string path, out bool isAnimated)
+        {
+            isAnimated = false;
+            byte[] bytes = null;
+            try
+            {
+                bytes = ReadFileUnlocked(path);
+                if (bytes == null || bytes.Length == 0) return null;
                 var ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
+
+                // Native Windows Imaging Component path for WebP, AVIF, HEIC, HEIF, JXL (zero black libmpv fallback!)
+                if (IsWicImageExt(path))
+                {
+                    return TryLoadBitmapViaWic(bytes, out isAnimated);
+                }
+
                 if (ext == ".ico")
                 {
                     using (var ms = new MemoryStream(bytes))
@@ -197,7 +371,7 @@ namespace YaytsePlayer
                     catch { }
 
                     ApplyExifOrientation(img);
-                    var bmp = new Bitmap(img.Width, img.Height, PixelFormat.Format32bppArgb);
+                    var bmp = new Bitmap(img.Width, img.Height, PixelFormat.Format32bppPArgb);
                     bmp.SetResolution(96, 96);
                     using (var g = Graphics.FromImage(bmp))
                     {
@@ -209,6 +383,9 @@ namespace YaytsePlayer
             }
             catch
             {
+                // Fallback to WIC if a file has mismatched extension (e.g., WebP bytes saved with .jpg extension!)
+                if (bytes != null && bytes.Length > 0)
+                    return TryLoadBitmapViaWic(bytes, out isAnimated);
                 return null;
             }
         }
@@ -455,29 +632,41 @@ namespace YaytsePlayer
                 if (File.Exists(path))
                 {
                     meta.fileSize = new FileInfo(path).Length;
-                    if (IsGdiStaticDecodable(path))
+                    if (IsWicImageExt(path))
                     {
                         var bytes = ReadFileUnlocked(path);
-                        using (var ms = new MemoryStream(bytes))
-                        using (var img = Image.FromStream(ms, false, false))
+                        TryReadWicMeta(bytes, meta);
+                    }
+                    else if (IsGdiStaticDecodable(path))
+                    {
+                        var bytes = ReadFileUnlocked(path);
+                        try
                         {
-                            int w = img.Width, h = img.Height;
-                            try
+                            using (var ms = new MemoryStream(bytes))
+                            using (var img = Image.FromStream(ms, false, false))
                             {
-                                if (img.PropertyIdList.Contains(0x0112))
+                                int w = img.Width, h = img.Height;
+                                try
                                 {
-                                    var prop = img.GetPropertyItem(0x0112);
-                                    if (prop != null && prop.Value != null && prop.Value.Length >= 2)
+                                    if (img.PropertyIdList.Contains(0x0112))
                                     {
-                                        int o = BitConverter.ToUInt16(prop.Value, 0);
-                                        if (o >= 5 && o <= 8) { int tmp = w; w = h; h = tmp; }
+                                        var prop = img.GetPropertyItem(0x0112);
+                                        if (prop != null && prop.Value != null && prop.Value.Length >= 2)
+                                        {
+                                            int o = BitConverter.ToUInt16(prop.Value, 0);
+                                            if (o >= 5 && o <= 8) { int tmp = w; w = h; h = tmp; }
+                                        }
                                     }
                                 }
+                                catch { }
+                                meta.width = w;
+                                meta.height = h;
+                                meta.pixelFormat = FormatPixelDepth(img.PixelFormat);
                             }
-                            catch { }
-                            meta.width = w;
-                            meta.height = h;
-                            meta.pixelFormat = FormatPixelDepth(img.PixelFormat);
+                        }
+                        catch
+                        {
+                            TryReadWicMeta(bytes, meta);
                         }
                     }
                 }

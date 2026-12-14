@@ -1235,7 +1235,7 @@ body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){disp
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.2 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.3 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1551,8 +1551,8 @@ let S = {
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, quickLook: true, filmstripOpen: false, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.7.2';
-let U = { state: 'idle', ver: '', currentVer: '1.7.2', progress: -1, error: '', autoReady: false };
+let appVersion = '1.7.3';
+let U = { state: 'idle', ver: '', currentVer: '1.7.3', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -3212,8 +3212,36 @@ function computePhotoHistogram() {
   } catch {}
 }
 
+let photoLoadSeq = 0;
+const photoPrefetchMap = new Map();
+
+function prefetchNeighborPhotos() {
+  const list = PH.list || [];
+  if (!PH.active || list.length <= 1 || PH.index < 0) return;
+  const want = new Set();
+  for (const off of [1, -1]) {
+    const idx = (PH.index + off + list.length) % list.length;
+    const thumb = list[idx]?.thumbUrl;
+    if (!thumb) continue;
+    const url = thumb.replace('/thumb?', '/img?');
+    want.add(url);
+    if (!photoPrefetchMap.has(url)) {
+      const im = new Image();
+      im.crossOrigin = 'anonymous';
+      im.decoding = 'async';
+      im.src = url;
+      if (im.decode) im.decode().catch(() => {});
+      photoPrefetchMap.set(url, im);
+    }
+  }
+  for (const k of [...photoPrefetchMap.keys()]) {
+    if (!want.has(k) && photoPrefetchMap.size > 4) photoPrefetchMap.delete(k);
+  }
+}
+
 function handlePhotoPayload(m) {
   if (!m.active) {
+    photoLoadSeq++;
     stopPhotoAnim();
     if (photoEditOpen) closePhotoEdit();
     closeResizeModal();
@@ -3231,27 +3259,60 @@ function handlePhotoPayload(m) {
   const samePath = PH.current && m.current && PH.current.path === m.current.path;
   const nextList = Array.isArray(m.list) ? m.list : PH.list;
   PH = { active: true, index: m.index ?? 0, total: m.total ?? nextList.length, list: nextList, current: m.current };
-  document.body.classList.add('photoMode');
-  photoView.hidden = false;
   if (!wasActive) S.filmstripOpen = false;
   syncFilmstripUi();
-  if (!samePath) {
-    stopPhotoAnim();
-    if (photoEditOpen) closePhotoEdit();
-    closeResizeModal();
-    closeZoomMenu();
-    pRot = 0; pFlipH = false; pFlipV = false; pFill = false;
-    pPanX = tgtPanX = 0; pPanY = tgtPanY = 0;
-  }
-  photoImg.onload = () => {
-    photoFitWindow(false);
-    if (infoOpen) { renderInfoPanel(); computePhotoHistogram(); }
-    if (photoEditOpen) { buildEditSrcCanvas(); renderEditPreview(true); }
-  };
-  photoImg.src = m.current.imgUrl;
   ensureFilmstripRendered(false);
   if (infoOpen) renderInfoPanel();
   wakeUi();
+
+  // Double-buffered offscreen pre-decode: keeps current photo/video visible until incoming photo is 100% decoded -> ZERO black flash!
+  const seq = ++photoLoadSeq;
+  const nextUrl = m.current.imgUrl;
+  const commitPhoto = () => {
+    if (seq !== photoLoadSeq || !PH.active) return;
+    if (!samePath) {
+      stopPhotoAnim();
+      if (photoEditOpen) closePhotoEdit();
+      closeResizeModal();
+      closeZoomMenu();
+      pRot = 0; pFlipH = false; pFlipV = false; pFill = false;
+      pPanX = tgtPanX = 0; pPanY = tgtPanY = 0;
+    }
+    let done = false;
+    const finalize = () => {
+      if (done || seq !== photoLoadSeq || !PH.active) return;
+      done = true;
+      document.body.classList.add('photoMode');
+      photoView.hidden = false;
+      photoFitWindow(false);
+      if (infoOpen) { renderInfoPanel(); computePhotoHistogram(); }
+      if (photoEditOpen) { buildEditSrcCanvas(); renderEditPreview(true); }
+      send('photoReady');
+      prefetchNeighborPhotos();
+    };
+    if (photoImg.src === nextUrl && photoImg.complete && photoImg.naturalWidth > 0) {
+      finalize();
+    } else {
+      photoImg.onload = finalize;
+      photoImg.src = nextUrl;
+      if (photoImg.complete && photoImg.naturalWidth > 0) finalize();
+    }
+  };
+
+  const pre = photoPrefetchMap.get(nextUrl) || new Image();
+  if (!pre.src) {
+    pre.crossOrigin = 'anonymous';
+    pre.decoding = 'async';
+    pre.src = nextUrl;
+  }
+  if (pre.complete && pre.naturalWidth > 0) {
+    commitPhoto();
+  } else if (pre.decode) {
+    pre.decode().then(commitPhoto, commitPhoto);
+  } else {
+    pre.onload = commitPhoto;
+    pre.onerror = commitPhoto;
+  }
 }
 
 /* ===== Edit Mode (Smooth Crop Grid + Smooth Rotate/Flip/Straighten — Windows Photos Monochrome Style!) ===== */

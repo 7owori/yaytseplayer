@@ -718,6 +718,17 @@ namespace YaytsePlayer
         private bool _isAudioMode = false;
         private bool _isPhotoMode = false;
         private Bitmap _photoBmp = null;
+        private string _photoBmpPath = "";
+        private Bitmap _videoHoldBmp = null;
+        private bool _waitingVideoFirstFrame = false;
+        private int _videoRevealAtTick = 0;
+        private int _videoHoldDeadlineTick = 0;
+        private int _loadGen = 0;
+        private int _prefetchGen = 0;
+        private readonly object _photoCacheLock = new object();
+        private readonly Dictionary<string, Bitmap> _photoCache = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+        private readonly LinkedList<string> _photoCacheOrder = new LinkedList<string>();
+        private const int MaxPhotoCache = 4;
         private int _photoRotate = 0;
         private bool _photoFlipH = false, _photoFlipV = false;
         private double _photoZoom = 1.0; // relative to fit-to-window (1.0 = fit)
@@ -848,6 +859,7 @@ namespace YaytsePlayer
                 _mpv.StateChanged += delegate { _forceRepaint = true; };
                 _mpv.FileLoaded += OnMpvFileLoaded;
                 _mpv.VideoReconfig += OnMpvVideoReconfig;
+                _mpv.PlaybackRestart += OnMpvPlaybackRestart;
                 _mpv.EndFile += OnMpvEndFile;
                 _mpv.Initialize(_videoPanel.Handle, _settings);
                 _mpv.SetProperty("background-color", "#141414");
@@ -857,6 +869,7 @@ namespace YaytsePlayer
             if (_hud == null || _hud.IsDisposed)
             {
                 _hud = new QuickLookHudForm { Owner = this, TopMost = true };
+                var forceHudHandle = _hud.Handle;
                 _hud.MouseMove += Hud_MouseMove;
                 _hud.MouseDown += Hud_MouseDown;
                 _hud.MouseUp += Hud_MouseUp;
@@ -938,6 +951,7 @@ namespace YaytsePlayer
 
             BuildFolderSiblingList(filePath);
             LoadPreviewFile(filePath, true);
+            SyncHudGeometry(true);
 
             if (!Visible)
             {
@@ -996,9 +1010,144 @@ namespace YaytsePlayer
                 try { _photoBmp.Dispose(); } catch { }
                 _photoBmp = null;
             }
+            _photoBmpPath = "";
         }
 
-        private void LoadPreviewFile(string filePath, bool repositionOnActiveScreen)
+        private void DisposeHoldBitmap()
+        {
+            if (_videoHoldBmp != null)
+            {
+                try { _videoHoldBmp.Dispose(); } catch { }
+                _videoHoldBmp = null;
+            }
+        }
+
+        private void StorePhotoInCache(string path, Bitmap bmp)
+        {
+            if (string.IsNullOrEmpty(path) || bmp == null)
+            {
+                if (bmp != null) try { bmp.Dispose(); } catch { }
+                return;
+            }
+            lock (_photoCacheLock)
+            {
+                Bitmap existing;
+                if (_photoCache.TryGetValue(path, out existing))
+                {
+                    if (!ReferenceEquals(existing, bmp))
+                        try { bmp.Dispose(); } catch { }
+                    return;
+                }
+                _photoCache[path] = bmp;
+                _photoCacheOrder.AddLast(path);
+                while (_photoCacheOrder.Count > MaxPhotoCache)
+                {
+                    var oldest = _photoCacheOrder.First.Value;
+                    _photoCacheOrder.RemoveFirst();
+                    Bitmap evict;
+                    if (_photoCache.TryGetValue(oldest, out evict))
+                    {
+                        _photoCache.Remove(oldest);
+                        try { evict.Dispose(); } catch { }
+                    }
+                }
+            }
+        }
+
+        private Bitmap TryTakePhotoFromCache(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            lock (_photoCacheLock)
+            {
+                Bitmap bmp;
+                if (_photoCache.TryGetValue(path, out bmp))
+                {
+                    _photoCache.Remove(path);
+                    var node = _photoCacheOrder.Find(path);
+                    if (node != null) _photoCacheOrder.Remove(node);
+                    return bmp;
+                }
+                return null;
+            }
+        }
+
+        private bool HasPhotoInCache(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            lock (_photoCacheLock) return _photoCache.ContainsKey(path);
+        }
+
+        private void RemovePhotoFromCache(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            lock (_photoCacheLock)
+            {
+                Bitmap bmp;
+                if (_photoCache.TryGetValue(path, out bmp))
+                {
+                    _photoCache.Remove(path);
+                    var node = _photoCacheOrder.Find(path);
+                    if (node != null) _photoCacheOrder.Remove(node);
+                    try { bmp.Dispose(); } catch { }
+                }
+            }
+        }
+
+        private void ClearPhotoCache()
+        {
+            lock (_photoCacheLock)
+            {
+                foreach (var kv in _photoCache)
+                    try { kv.Value.Dispose(); } catch { }
+                _photoCache.Clear();
+                _photoCacheOrder.Clear();
+            }
+        }
+
+        private void PrefetchNeighborPhotos()
+        {
+            if (_folderMedia.Count <= 1 || _folderIndex < 0) return;
+            var targets = new List<string>();
+            int[] offsets = { 1, -1, 2 };
+            foreach (int off in offsets)
+            {
+                int idx = (_folderIndex + off + _folderMedia.Count) % _folderMedia.Count;
+                if (idx == _folderIndex) continue;
+                string p = _folderMedia[idx];
+                if (string.IsNullOrEmpty(p) || string.Equals(p, _photoBmpPath, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!QuickLookControl.IsImageExt(p) || !PhotoTools.IsNativePhotoDecodable(p)) continue;
+                if (HasPhotoInCache(p)) continue;
+                if (!targets.Contains(p)) targets.Add(p);
+            }
+            if (targets.Count == 0) return;
+
+            int pGen = Interlocked.Increment(ref _prefetchGen);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                foreach (var p in targets)
+                {
+                    if (pGen != _prefetchGen || _closing) return;
+                    if (HasPhotoInCache(p)) continue;
+                    try
+                    {
+                        var fi = new FileInfo(p);
+                        if (!fi.Exists || fi.Length > 36L * 1024 * 1024) continue;
+                        bool isAnim;
+                        var bmp = PhotoTools.LoadBitmapUnlocked(p, out isAnim);
+                        if (bmp != null)
+                        {
+                            if (isAnim || pGen != _prefetchGen || _closing)
+                                bmp.Dispose();
+                            else
+                                StorePhotoInCache(p, bmp);
+                        }
+                    }
+                    catch { }
+                }
+            });
+        }
+
+        private void ShowPhotoBitmapAtomic(string filePath, Bitmap bmp, bool repositionOnActiveScreen)
         {
             _currentPath = filePath;
             _sizedForCurrent = false;
@@ -1007,71 +1156,210 @@ namespace YaytsePlayer
             _photoRotate = 0;
             _photoFlipH = false;
             _photoFlipV = false;
-            _photoPanX = 0f;
-            _photoPanY = 0f;
-            _tgtPhotoPanX = 0f;
-            _tgtPhotoPanY = 0f;
+            _photoPanX = _tgtPhotoPanX = 0f;
+            _photoPanY = _tgtPhotoPanY = 0f;
             _photoActualSize = false;
             _photoZoom = Math.Pow(2.0, _settings.quickLookZoom);
             if (_photoZoom < 0.25 || _photoZoom > 8.0) _photoZoom = 1.0;
             _tgtPhotoZoom = _photoZoom;
 
-            DisposePhotoBitmap();
-            _isAudioMode = QuickLookControl.IsAudioOnlyExt(filePath);
-            _isPhotoMode = false;
+            // Keep previous photo in fast cache so pressing Back is 0.5ms instant!
+            var prevBmp = _photoBmp;
+            var prevPath = _photoBmpPath;
+            _photoBmp = bmp;
+            _photoBmpPath = filePath;
+            _isPhotoMode = true;
+            _isAudioMode = false;
+            _waitingVideoFirstFrame = false;
+            _videoRevealAtTick = 0;
+            DisposeHoldBitmap();
+            StopSpectrum();
 
-            // Instant native GDI+ path for static photos (zero libmpv delay, zero file lock!)
-            if (!_isAudioMode && QuickLookControl.IsImageExt(filePath) && PhotoTools.IsGdiStaticDecodable(filePath))
-            {
-                bool isAnim;
-                var bmp = PhotoTools.LoadBitmapUnlocked(filePath, out isAnim);
-                if (bmp != null && !isAnim)
-                {
-                    _isPhotoMode = true;
-                    _photoBmp = bmp;
-                    StopSpectrum();
-                    if (_mpvReady && !_mpv.IsIdle) { try { _mpv.Stop(); } catch { } }
-                    _videoPanel.Visible = false;
-                    FitWindowToVideo(bmp.Width, bmp.Height);
-                    if (repositionOnActiveScreen)
-                        SizeAndCenter(Width, Height, true);
-                    _hudAlpha = 1.0f;
-                    _lastActivityTick = Environment.TickCount;
-                    _forceRepaint = true;
-                    SyncHudGeometry(true);
-                    return;
-                }
-                if (bmp != null) bmp.Dispose();
-            }
-
-            _mpv.SetVolume(_settings.volume, false);
-            _mpv.SetSpeed(1.0, false);
-            _mpv.ResetTransform(false);
-            // Restore remembered QuickLook zoom scale so consecutive videos keep the exact same zoom!
-            if (Math.Abs(_settings.quickLookZoom) > 0.01)
-                _mpv.SetZoom(_settings.quickLookZoom, false);
-
-            if (_isAudioMode)
-            {
-                _videoPanel.Visible = false;
-                SizeAndCenter(464, 224, repositionOnActiveScreen);
-                StartSpectrum();
-            }
-            else
-            {
-                StopSpectrum();
-                _videoPanel.Visible = true;
-                int initW = _settings.quickLookW >= 380 ? _settings.quickLookW : 780;
-                int initH = _settings.quickLookH >= 220 ? _settings.quickLookH : 460;
-                if (!Visible || Size.Height < 260)
-                    SizeAndCenter(initW, initH, repositionOnActiveScreen);
-            }
-
-            _mpv.LoadFile(filePath, 0);
+            // Resize & paint new photo OPAQUELY onto _hud BEFORE stopping mpv or hiding _videoPanel -> ZERO black flash!
+            FitWindowToVideo(bmp.Width, bmp.Height);
+            if (repositionOnActiveScreen)
+                SizeAndCenter(Width, Height, true);
             _hudAlpha = 1.0f;
             _lastActivityTick = Environment.TickCount;
             _forceRepaint = true;
             SyncHudGeometry(true);
+
+            _videoPanel.Visible = false;
+            if (_mpvReady && !_mpv.IsIdle) { try { _mpv.Stop(); } catch { } }
+
+            if (prevBmp != null && !ReferenceEquals(prevBmp, bmp))
+            {
+                if (!string.IsNullOrEmpty(prevPath) && !string.Equals(prevPath, filePath, StringComparison.OrdinalIgnoreCase))
+                    StorePhotoInCache(prevPath, prevBmp);
+                else
+                    try { prevBmp.Dispose(); } catch { }
+            }
+            PrefetchNeighborPhotos();
+        }
+
+        private void StartMpvPreview(string filePath, bool repositionOnActiveScreen, bool isAudio)
+        {
+            _currentPath = filePath;
+            _sizedForCurrent = false;
+            _lastVideoW = 0;
+            _lastVideoH = 0;
+
+            if (isAudio)
+            {
+                _isAudioMode = true;
+                _isPhotoMode = false;
+                _waitingVideoFirstFrame = false;
+                _videoRevealAtTick = 0;
+                DisposeHoldBitmap();
+                if (_photoBmp != null)
+                {
+                    StorePhotoInCache(_photoBmpPath, _photoBmp);
+                    _photoBmp = null;
+                    _photoBmpPath = "";
+                }
+                SizeAndCenter(464, 224, repositionOnActiveScreen);
+                _hudAlpha = 1.0f;
+                _lastActivityTick = Environment.TickCount;
+                _forceRepaint = true;
+                SyncHudGeometry(true);
+
+                _videoPanel.Visible = false;
+                _mpv.SetVolume(_settings.volume, false);
+                _mpv.SetSpeed(1.0, false);
+                _mpv.ResetTransform(false);
+                _mpv.LoadFile(filePath, 0);
+                StartSpectrum();
+                return;
+            }
+
+            // Capture opaque hold-frame BEFORE revealing _videoPanel / calling LoadFile -> ZERO black flash!
+            if (_videoHoldBmp == null)
+            {
+                if (_isPhotoMode && _photoBmp != null)
+                {
+                    _videoHoldBmp = _photoBmp;
+                    _photoBmp = null;
+                    _photoBmpPath = "";
+                }
+                else if (!_isAudioMode && Visible && _mpvReady && _mpv.CachedHasVideo)
+                {
+                    _videoHoldBmp = _mpv.CaptureCurrentFrameBitmap();
+                }
+                else if (!Visible)
+                {
+                    _videoHoldBmp = PhotoTools.TryGetShellBitmap(filePath, 640);
+                }
+            }
+            else if (_photoBmp != null)
+            {
+                StorePhotoInCache(_photoBmpPath, _photoBmp);
+                _photoBmp = null;
+                _photoBmpPath = "";
+            }
+
+            _isAudioMode = false;
+            _isPhotoMode = false;
+            _waitingVideoFirstFrame = (_videoHoldBmp != null);
+            _videoRevealAtTick = 0;
+            _videoHoldDeadlineTick = Environment.TickCount + 1200;
+            if (_waitingVideoFirstFrame && _renderTimer.Interval != 16)
+                _renderTimer.Interval = 16;
+
+            StopSpectrum();
+            int initW = _settings.quickLookW >= 380 ? _settings.quickLookW : 780;
+            int initH = _settings.quickLookH >= 220 ? _settings.quickLookH : 460;
+            if (!Visible || Size.Height < 260)
+                SizeAndCenter(initW, initH, repositionOnActiveScreen);
+
+            // Paint _hud opaquely with _videoHoldBmp FIRST so _videoPanel is hidden underneath until frame 1!
+            _hudAlpha = 1.0f;
+            _lastActivityTick = Environment.TickCount;
+            _forceRepaint = true;
+            SyncHudGeometry(true);
+
+            _videoPanel.Visible = true;
+            _mpv.SetVolume(_settings.volume, false);
+            _mpv.SetSpeed(1.0, false);
+            _mpv.LoadFile(filePath, 0);
+            if (Math.Abs(_settings.quickLookZoom) > 0.01)
+                _mpv.SetZoom(_settings.quickLookZoom, false);
+            PrefetchNeighborPhotos();
+        }
+
+        private void LoadPreviewFile(string filePath, bool repositionOnActiveScreen)
+        {
+            int gen = Interlocked.Increment(ref _loadGen);
+            bool isAudio = QuickLookControl.IsAudioOnlyExt(filePath);
+
+            // Instant native GDI+ / Windows WIC path for ALL static photos (JPG, PNG, WebP, AVIF, HEIC, BMP, TIFF, ICO, static GIF)!
+            if (!isAudio && QuickLookControl.IsImageExt(filePath) && PhotoTools.IsNativePhotoDecodable(filePath))
+            {
+                // 1. Check fast neighbor prefetch cache -> <1ms instant zero-flash swap!
+                var cached = TryTakePhotoFromCache(filePath);
+                if (cached != null)
+                {
+                    ShowPhotoBitmapAtomic(filePath, cached, repositionOnActiveScreen);
+                    return;
+                }
+
+                // 2. Cold open (window not visible yet): decode synchronously BEFORE Show() so first frame is never blank!
+                if (!Visible)
+                {
+                    bool isAnim;
+                    var bmp = PhotoTools.LoadBitmapUnlocked(filePath, out isAnim);
+                    if (bmp != null && !isAnim)
+                    {
+                        ShowPhotoBitmapAtomic(filePath, bmp, repositionOnActiveScreen);
+                        return;
+                    }
+                    if (bmp != null) bmp.Dispose();
+                    StartMpvPreview(filePath, repositionOnActiveScreen, false);
+                    return;
+                }
+
+                // 3. Already visible & cache miss: keep CURRENT photo/video visible while decoding off-thread -> ZERO black flash!
+                _currentPath = filePath;
+                _forceRepaint = true;
+                SyncHudGeometry(true);
+
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    bool isAnim;
+                    var bmp = PhotoTools.LoadBitmapUnlocked(filePath, out isAnim);
+                    if (gen != _loadGen || _closing || IsDisposed)
+                    {
+                        if (bmp != null) try { bmp.Dispose(); } catch { }
+                        return;
+                    }
+                    try
+                    {
+                        BeginInvoke((Action)delegate
+                        {
+                            if (gen != _loadGen || _closing || IsDisposed || !Visible)
+                            {
+                                if (bmp != null) try { bmp.Dispose(); } catch { }
+                                return;
+                            }
+                            if (bmp != null && !isAnim)
+                            {
+                                ShowPhotoBitmapAtomic(filePath, bmp, repositionOnActiveScreen);
+                            }
+                            else
+                            {
+                                if (bmp != null) try { bmp.Dispose(); } catch { }
+                                StartMpvPreview(filePath, repositionOnActiveScreen, false);
+                            }
+                        });
+                    }
+                    catch
+                    {
+                        if (bmp != null) try { bmp.Dispose(); } catch { }
+                    }
+                });
+                return;
+            }
+
+            StartMpvPreview(filePath, repositionOnActiveScreen, isAudio);
         }
 
         private void SizeAndCenter(int w, int h, bool recenter)
@@ -1146,6 +1434,8 @@ namespace YaytsePlayer
         public void DismissPreview(bool restoreExplorerFocus)
         {
             if (!Visible) return;
+            Interlocked.Increment(ref _loadGen);
+            Interlocked.Increment(ref _prefetchGen);
             _renderTimer.Stop();
             _explorerPollTimer.Stop();
             StopSpectrum();
@@ -1153,13 +1443,17 @@ namespace YaytsePlayer
             _draggingVol = false;
             _panningVideo = false;
             _movingWindow = false;
+            _waitingVideoFirstFrame = false;
+            _videoRevealAtTick = 0;
 
             // Immediately release the file handle in libmpv so user can rename/move/delete file in Explorer!
             if (_mpvReady)
             {
                 try { _mpv.Stop(); } catch { }
             }
+            DisposeHoldBitmap();
             DisposePhotoBitmap();
+            ClearPhotoCache();
             _isPhotoMode = false;
 
             if (_hud != null && !_hud.IsDisposed) _hud.Hide();
@@ -1201,7 +1495,9 @@ namespace YaytsePlayer
             if (string.IsNullOrEmpty(_currentPath) || !File.Exists(_currentPath)) return;
             string victim = _currentPath;
             int oldIdx = _folderIndex;
+            RemovePhotoFromCache(victim);
             DisposePhotoBitmap();
+            DisposeHoldBitmap();
             if (_mpvReady && !_mpv.IsIdle) { try { _mpv.Stop(); } catch { } }
             if (PhotoTools.MoveToRecycleBin(victim))
             {
@@ -1337,8 +1633,12 @@ namespace YaytsePlayer
                     if (!snap.hasVideo && snap.hasAudio && !_isAudioMode)
                     {
                         _isAudioMode = true;
-                        _videoPanel.Visible = false;
+                        _waitingVideoFirstFrame = false;
+                        _videoRevealAtTick = 0;
+                        DisposeHoldBitmap();
                         SizeAndCenter(464, 224, false);
+                        SyncHudGeometry(true);
+                        _videoPanel.Visible = false;
                         StartSpectrum();
                     }
                     else if (snap.hasVideo)
@@ -1365,11 +1665,34 @@ namespace YaytsePlayer
             {
                 BeginInvoke((Action)delegate
                 {
-                    if (IsDisposed || !Visible) return;
+                    if (IsDisposed || !Visible || _isPhotoMode) return;
                     var snap = _mpv.GetSnapshot();
                     if (snap.hasVideo && snap.videoWidth > 0 && snap.videoHeight > 0)
+                    {
                         FitWindowToVideo(snap.videoWidth, snap.videoHeight);
+                        if (_waitingVideoFirstFrame && _videoRevealAtTick != 0)
+                            _videoRevealAtTick = Environment.TickCount + 40;
+                    }
                     _forceRepaint = true;
+                });
+            }
+            catch { }
+        }
+
+        private void OnMpvPlaybackRestart()
+        {
+            if (IsDisposed || !Visible) return;
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (IsDisposed || !Visible || _isPhotoMode) return;
+                    if (_waitingVideoFirstFrame)
+                    {
+                        // Give D3D11 1-2 present intervals (~40ms) to finish swapping frame 1 at target window size
+                        _videoRevealAtTick = Environment.TickCount + 40;
+                        if (_renderTimer.Interval != 16) _renderTimer.Interval = 16;
+                    }
                 });
             }
             catch { }
@@ -1897,6 +2220,23 @@ namespace YaytsePlayer
                 _forceRepaint = true;
             }
 
+            if (_waitingVideoFirstFrame)
+            {
+                bool revealNow = (_videoRevealAtTick != 0 && unchecked(now - _videoRevealAtTick) >= 0)
+                    || unchecked(now - _videoHoldDeadlineTick) >= 0;
+                if (revealNow)
+                {
+                    _waitingVideoFirstFrame = false;
+                    _videoRevealAtTick = 0;
+                    DisposeHoldBitmap();
+                    _forceRepaint = true;
+                }
+                else if (_renderTimer.Interval != 16)
+                {
+                    _renderTimer.Interval = 16;
+                }
+            }
+
             if (_isPhotoMode)
             {
                 bool anim = false;
@@ -1914,11 +2254,11 @@ namespace YaytsePlayer
                     _photoPanY = Math.Abs(dpy) < 0.6f ? _tgtPhotoPanY : (_photoPanY + dpy * 0.28f);
                     anim = true;
                 }
-                int targetInt = anim ? 16 : 33;
+                int targetInt = (anim || _waitingVideoFirstFrame) ? 16 : 33;
                 if (_renderTimer.Interval != targetInt) _renderTimer.Interval = targetInt;
                 if (anim) _forceRepaint = true;
             }
-            else if (_renderTimer.Interval != 33)
+            else if (!_waitingVideoFirstFrame && _renderTimer.Interval != 33)
             {
                 _renderTimer.Interval = 33;
             }
@@ -1971,6 +2311,8 @@ namespace YaytsePlayer
                 h = h * 31 + (_hoverBtn != null ? _hoverBtn.GetHashCode() : 0);
                 h = h * 31 + (_hoverSeekSec >= 0 ? _hoverSeekX : -1);
                 h = h * 31 + (osdActive ? _osdText.GetHashCode() : 0);
+                h = h * 31 + (_videoHoldBmp != null ? 1 : 0);
+                h = h * 31 + (_currentPath != null ? _currentPath.GetHashCode() : 0);
                 return h;
             }
         }
@@ -2140,9 +2482,23 @@ namespace YaytsePlayer
 
         private void DrawVideoHud(Graphics g, int w, int h, MpvStateSnapshot s, bool osdActive)
         {
-            // Invisible alpha=1 hit-catcher over video so clicks, drag, wheel zoom & resize edges work seamlessly!
-            using (var hitBr = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
-                g.FillRectangle(hitBr, 0, 0, w, h);
+            if (_videoHoldBmp != null)
+            {
+                // Opaque hold-frame completely covers the black _videoPanel while libmpv decodes frame 1!
+                using (var bgBr = new SolidBrush(Color.FromArgb(255, 20, 20, 20)))
+                    g.FillRectangle(bgBr, 0, 0, w, h);
+                double sc = Math.Min((double)w / Math.Max(1, _videoHoldBmp.Width), (double)h / Math.Max(1, _videoHoldBmp.Height));
+                float dw = (float)(_videoHoldBmp.Width * sc);
+                float dh = (float)(_videoHoldBmp.Height * sc);
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.DrawImage(_videoHoldBmp, (w - dw) / 2f, (h - dh) / 2f, dw, dh);
+            }
+            else
+            {
+                // Invisible alpha=1 hit-catcher over video so clicks, drag, wheel zoom & resize edges work seamlessly!
+                using (var hitBr = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
+                    g.FillRectangle(hitBr, 0, 0, w, h);
+            }
 
             _rcBtnActual = _rcBtnDel = Rectangle.Empty;
             int a = (int)Math.Round(_hudAlpha * 255);
@@ -2699,7 +3055,9 @@ namespace YaytsePlayer
                 try { _renderTimer.Stop(); _renderTimer.Dispose(); } catch { }
                 try { _explorerPollTimer.Stop(); _explorerPollTimer.Dispose(); } catch { }
                 try { _spectrum.Dispose(); } catch { }
+                DisposeHoldBitmap();
                 DisposePhotoBitmap();
+                ClearPhotoCache();
                 try { if (_mpvReady) _mpv.Dispose(); } catch { }
                 try { if (_hud != null && !_hud.IsDisposed) _hud.Close(); } catch { }
                 try { _fontTitle.Dispose(); _fontAudioTitle.Dispose(); _fontSub.Dispose(); _fontMono.Dispose(); _fontMonoBold.Dispose(); _fontOsd.Dispose(); } catch { }
