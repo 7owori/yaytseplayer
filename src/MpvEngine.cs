@@ -179,6 +179,11 @@ namespace YaytsePlayer
 
         private IntPtr _ctx = IntPtr.Zero;
         private Thread _eventThread;
+        private Thread _zoomThread;
+        private readonly ManualResetEventSlim _zoomWake = new ManualResetEventSlim(false);
+        private double _animZoom = 0.0;
+        private double _animPanX = 0.0;
+        private double _animPanY = 0.0;
         private volatile bool _running;
         private readonly object _lock = new object();
         private double _pendingStartSeconds = 0;
@@ -410,6 +415,48 @@ namespace YaytsePlayer
             _running = true;
             _eventThread = new Thread(EventLoop) { IsBackground = true, Name = "MpvEventLoop" };
             _eventThread.Start();
+            _zoomThread = new Thread(ZoomAnimLoop) { IsBackground = true, Name = "MpvSmoothZoom" };
+            _zoomThread.Start();
+        }
+
+        private void ZoomAnimLoop()
+        {
+            while (_running)
+            {
+                _zoomWake.Wait(200);
+                _zoomWake.Reset();
+                while (_running)
+                {
+                    bool active = false;
+                    lock (_lock)
+                    {
+                        if (_ctx == IntPtr.Zero) break;
+                        double dz = CurrentZoom - _animZoom;
+                        double dx = CurrentPanX - _animPanX;
+                        double dy = CurrentPanY - _animPanY;
+                        bool zMove = Math.Abs(dz) > 0.0012;
+                        bool pMove = Math.Abs(dx) > 0.0006 || Math.Abs(dy) > 0.0006;
+                        if (zMove || pMove)
+                        {
+                            active = true;
+                            if (zMove)
+                            {
+                                _animZoom = Math.Abs(dz) < 0.003 ? CurrentZoom : (_animZoom + dz * 0.24);
+                                mpv_set_property_string(_ctx, ToUtf8Z("video-zoom"), ToUtf8Z(_animZoom.ToString("0.####", CultureInfo.InvariantCulture)));
+                            }
+                            if (pMove)
+                            {
+                                _animPanX = Math.Abs(dx) < 0.0015 ? CurrentPanX : (_animPanX + dx * 0.26);
+                                _animPanY = Math.Abs(dy) < 0.0015 ? CurrentPanY : (_animPanY + dy * 0.26);
+                                mpv_set_property_string(_ctx, ToUtf8Z("video-pan-x"), ToUtf8Z(_animPanX.ToString("0.#####", CultureInfo.InvariantCulture)));
+                                mpv_set_property_string(_ctx, ToUtf8Z("video-pan-y"), ToUtf8Z(_animPanY.ToString("0.#####", CultureInfo.InvariantCulture)));
+                            }
+                        }
+                    }
+                    if (!active) break;
+                    Thread.Sleep(12);
+                }
+            }
         }
 
         private void SetOption(string name, string value)
@@ -645,21 +692,16 @@ namespace YaytsePlayer
             double next;
             lock (_lock)
             {
-                next = Math.Round(Math.Max(-0.6, Math.Min(3.0, CurrentZoom + delta)), 2);
-                if (Math.Abs(next) < 0.05) next = 0.0;
+                next = Math.Round(Math.Max(-0.6, Math.Min(3.0, CurrentZoom + delta)), 3);
+                if (Math.Abs(next) < 0.045) next = 0.0;
                 CurrentZoom = next;
-                if (_ctx != IntPtr.Zero)
+                if (next <= 0.0)
                 {
-                    mpv_set_property_string(_ctx, ToUtf8Z("video-zoom"), ToUtf8Z(next.ToString("0.###", CultureInfo.InvariantCulture)));
-                    if (next <= 0.0)
-                    {
-                        CurrentPanX = 0.0;
-                        CurrentPanY = 0.0;
-                        mpv_set_property_string(_ctx, ToUtf8Z("video-pan-x"), ToUtf8Z("0"));
-                        mpv_set_property_string(_ctx, ToUtf8Z("video-pan-y"), ToUtf8Z("0"));
-                    }
+                    CurrentPanX = 0.0;
+                    CurrentPanY = 0.0;
                 }
             }
+            _zoomWake.Set();
             int pct = (int)Math.Round(Math.Pow(2.0, next) * 100.0);
             ShowOsd("Зум: " + pct + "%", 1100);
             RaiseStateChanged();
@@ -675,6 +717,8 @@ namespace YaytsePlayer
                 if (CurrentZoom <= 0.0) limit = 0.0;
                 CurrentPanX = Math.Max(-limit, Math.Min(limit, panX));
                 CurrentPanY = Math.Max(-limit, Math.Min(limit, panY));
+                _animPanX = CurrentPanX;
+                _animPanY = CurrentPanY;
                 if (_ctx != IntPtr.Zero)
                 {
                     mpv_set_property_string(_ctx, ToUtf8Z("video-pan-x"), ToUtf8Z(CurrentPanX.ToString("0.#####", CultureInfo.InvariantCulture)));
@@ -701,10 +745,13 @@ namespace YaytsePlayer
             {
                 clamped = Math.Round(Math.Max(-1.0, Math.Min(3.0, z)), 3);
                 CurrentZoom = clamped;
+                _animZoom = clamped;
                 if (clamped <= 0.001)
                 {
                     CurrentPanX = 0.0;
                     CurrentPanY = 0.0;
+                    _animPanX = 0.0;
+                    _animPanY = 0.0;
                 }
                 if (_ctx != IntPtr.Zero)
                 {
@@ -732,13 +779,8 @@ namespace YaytsePlayer
                 CurrentZoom = 0.0;
                 CurrentPanX = 0.0;
                 CurrentPanY = 0.0;
-                if (_ctx != IntPtr.Zero)
-                {
-                    mpv_set_property_string(_ctx, ToUtf8Z("video-zoom"), ToUtf8Z("0"));
-                    mpv_set_property_string(_ctx, ToUtf8Z("video-pan-x"), ToUtf8Z("0"));
-                    mpv_set_property_string(_ctx, ToUtf8Z("video-pan-y"), ToUtf8Z("0"));
-                }
             }
+            _zoomWake.Set();
             if (showOsd) ShowOsd("Зум: 100%", 1100);
             RaiseStateChanged();
         }
@@ -753,6 +795,9 @@ namespace YaytsePlayer
                 CurrentZoom = 0.0;
                 CurrentPanX = 0.0;
                 CurrentPanY = 0.0;
+                _animZoom = 0.0;
+                _animPanX = 0.0;
+                _animPanY = 0.0;
                 _rotGuardUntil = Environment.TickCount + 350;
             }
             SetProperty("video-rotate", "0");
@@ -1275,6 +1320,7 @@ namespace YaytsePlayer
         public void Dispose()
         {
             _running = false;
+            try { _zoomWake.Set(); } catch { }
             lock (_lock)
             {
                 if (_ctx != IntPtr.Zero)

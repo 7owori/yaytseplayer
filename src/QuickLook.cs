@@ -721,8 +721,10 @@ namespace YaytsePlayer
         private int _photoRotate = 0;
         private bool _photoFlipH = false, _photoFlipV = false;
         private double _photoZoom = 1.0; // relative to fit-to-window (1.0 = fit)
+        private double _tgtPhotoZoom = 1.0;
         private bool _photoActualSize = false;
         private float _photoPanX = 0f, _photoPanY = 0f;
+        private float _tgtPhotoPanX = 0f, _tgtPhotoPanY = 0f;
         private bool _sizedForCurrent = false;
         private int _lastVideoW = 0, _lastVideoH = 0;
         private bool _userResizedFlag = false;
@@ -1007,9 +1009,12 @@ namespace YaytsePlayer
             _photoFlipV = false;
             _photoPanX = 0f;
             _photoPanY = 0f;
+            _tgtPhotoPanX = 0f;
+            _tgtPhotoPanY = 0f;
             _photoActualSize = false;
             _photoZoom = Math.Pow(2.0, _settings.quickLookZoom);
             if (_photoZoom < 0.25 || _photoZoom > 8.0) _photoZoom = 1.0;
+            _tgtPhotoZoom = _photoZoom;
 
             DisposePhotoBitmap();
             _isAudioMode = QuickLookControl.IsAudioOnlyExt(filePath);
@@ -1219,9 +1224,9 @@ namespace YaytsePlayer
             if (_isPhotoMode)
             {
                 _photoActualSize = false;
-                _photoZoom = 1.0;
-                _photoPanX = 0f;
-                _photoPanY = 0f;
+                _tgtPhotoZoom = 1.0;
+                _tgtPhotoPanX = 0f;
+                _tgtPhotoPanY = 0f;
                 if (showOsd) ShowOsd(_settings.lang == "en" ? "Fit to window" : "По размеру окна");
             }
             else if (_mpvReady)
@@ -1236,11 +1241,11 @@ namespace YaytsePlayer
         {
             if (!_isPhotoMode || _photoBmp == null) return;
             _photoActualSize = !_photoActualSize;
-            _photoPanX = 0f;
-            _photoPanY = 0f;
+            _photoPanX = _tgtPhotoPanX = 0f;
+            _photoPanY = _tgtPhotoPanY = 0f;
             if (!_photoActualSize)
             {
-                _photoZoom = 1.0;
+                _photoZoom = _tgtPhotoZoom = 1.0;
                 ShowOsd(_settings.lang == "en" ? "Fit to window" : "По размеру окна");
             }
             else
@@ -1602,6 +1607,8 @@ namespace YaytsePlayer
                 {
                     _photoPanX += dx;
                     _photoPanY += dy;
+                    _tgtPhotoPanX = _photoPanX;
+                    _tgtPhotoPanY = _photoPanY;
                     _forceRepaint = true;
                 }
                 else if (_mpvReady)
@@ -1761,15 +1768,17 @@ namespace YaytsePlayer
                     double curEff = GetEffectivePhotoScale();
                     bool swapped = (_photoRotate % 180) != 0;
                     double fit = _photoBmp != null ? Math.Min((double)ClientSize.Width / (swapped ? _photoBmp.Height : _photoBmp.Width), (double)ClientSize.Height / (swapped ? _photoBmp.Width : _photoBmp.Height)) : 1.0;
-                    _photoZoom = fit > 0 ? curEff / fit : 1.0;
+                    _photoZoom = _tgtPhotoZoom = fit > 0 ? curEff / fit : 1.0;
                     _photoActualSize = false;
                 }
-                double factor = e.Delta > 0 ? 1.15 : (1.0 / 1.15);
-                _photoZoom = Math.Max(0.25, Math.Min(12.0, _photoZoom * factor));
-                if (Math.Abs(_photoZoom - 1.0) < 0.05) { _photoZoom = 1.0; _photoPanX = 0; _photoPanY = 0; }
-                _settings.quickLookZoom = Math.Round(Math.Log(_photoZoom, 2.0), 3);
+                double factor = Math.Pow(1.0014, Math.Max(-240, Math.Min(240, e.Delta)));
+                _tgtPhotoZoom = Math.Max(0.25, Math.Min(12.0, _tgtPhotoZoom * factor));
+                if (Math.Abs(_tgtPhotoZoom - 1.0) < 0.045) { _tgtPhotoZoom = 1.0; _tgtPhotoPanX = 0; _tgtPhotoPanY = 0; }
+                _settings.quickLookZoom = Math.Round(Math.Log(_tgtPhotoZoom, 2.0), 3);
                 SettingsStore.Save(_settings);
-                ShowOsd("Зум: " + Math.Round(GetEffectivePhotoScale() * 100) + "%");
+                bool swp = (_photoRotate % 180) != 0;
+                double fitS = _photoBmp != null ? Math.Min((double)ClientSize.Width / (swp ? _photoBmp.Height : _photoBmp.Width), (double)ClientSize.Height / (swp ? _photoBmp.Width : _photoBmp.Height)) : 1.0;
+                ShowOsd("Зум: " + Math.Round(fitS * _tgtPhotoZoom * 100) + "%");
                 _forceRepaint = true;
                 return;
             }
@@ -1886,6 +1895,32 @@ namespace YaytsePlayer
                 _hudAlpha += (targetAlpha - _hudAlpha) * 0.28f;
                 if (Math.Abs(_hudAlpha - targetAlpha) < 0.02f) _hudAlpha = targetAlpha;
                 _forceRepaint = true;
+            }
+
+            if (_isPhotoMode)
+            {
+                bool anim = false;
+                double dz = _tgtPhotoZoom - _photoZoom;
+                float dpx = _tgtPhotoPanX - _photoPanX;
+                float dpy = _tgtPhotoPanY - _photoPanY;
+                if (Math.Abs(dz) > 0.002)
+                {
+                    _photoZoom = Math.Abs(dz) < 0.004 ? _tgtPhotoZoom : (_photoZoom + dz * 0.28);
+                    anim = true;
+                }
+                if (Math.Abs(dpx) > 0.3f || Math.Abs(dpy) > 0.3f)
+                {
+                    _photoPanX = Math.Abs(dpx) < 0.6f ? _tgtPhotoPanX : (_photoPanX + dpx * 0.28f);
+                    _photoPanY = Math.Abs(dpy) < 0.6f ? _tgtPhotoPanY : (_photoPanY + dpy * 0.28f);
+                    anim = true;
+                }
+                int targetInt = anim ? 16 : 33;
+                if (_renderTimer.Interval != targetInt) _renderTimer.Interval = targetInt;
+                if (anim) _forceRepaint = true;
+            }
+            else if (_renderTimer.Interval != 33)
+            {
+                _renderTimer.Interval = 33;
             }
 
             if (_isAudioMode)

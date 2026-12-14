@@ -506,7 +506,7 @@ body.uiHidden #controlsWrap{
   overflow:hidden;transition:max-width .22s ease,min-width .22s ease,opacity .18s ease;
 }
 
-/* Speed Pill (Monochrome, smoothly collapses presets on narrow widths + hover custom speed input) */
+/* Speed Pill (Compact Monochrome + Click Popover with Custom Input & Presets) */
 .spdStep{
   width:24px;height:26px;border-radius:999px;display:grid;place-items:center;flex:none;
   font:600 14px/1 var(--mono);color:var(--muted);transition:background .1s,color .1s,width .2s ease;
@@ -518,47 +518,46 @@ body.uiHidden #controlsWrap{
   font:600 12px/26px var(--mono);text-align:center;color:var(--title);
   transition:background .12s,color .12s,min-width .2s ease,padding .2s ease,font-size .2s ease;
 }
-#spdReadout:hover{background:var(--hover)}
+#spdReadout:hover,.spdBox.open #spdReadout:not(.modified){background:var(--hover)}
 #spdReadout.modified{background:var(--monoFill);color:var(--monoOnFill)}
 #spdPop{
-  position:absolute;left:50%;bottom:calc(100% + 34px);z-index:35;
-  display:flex;align-items:center;gap:4px;padding:4px 5px 4px 8px;border-radius:999px;
+  position:absolute;left:-28px;bottom:calc(100% + 34px);z-index:35;
+  display:flex;flex-direction:column;gap:6px;padding:7px;border-radius:15px;min-width:194px;
   background:var(--pop);box-shadow:var(--shadow),var(--edge);
   opacity:0;pointer-events:none;
-  transform:translateX(-50%) translateY(4px) scale(.96);
-  transition:opacity .16s ease,transform .18s cubic-bezier(.22,1,.36,1);
+  transform:translateY(6px) scale(.96);transform-origin:20% 100%;
+  transition:opacity .16s ease,transform .2s cubic-bezier(.22,1,.36,1);
 }
-#spdPop::after{
-  content:'';position:absolute;left:-6px;right:-6px;top:100%;height:38px;
+.spdBox.open #spdPop,.spdBox.editing #spdPop{
+  opacity:1;pointer-events:auto;transform:translateY(0) scale(1);
 }
-.spdBox:hover #spdPop,.spdBox.editing #spdPop{
-  opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0) scale(1);
+.spdPopRow{
+  display:flex;align-items:center;gap:5px;padding:3px 4px 3px 9px;border-radius:999px;
+  background:var(--well);box-shadow:var(--edge);
 }
 #spdInput{
-  width:52px;height:24px;border:0;outline:0;background:transparent;
+  flex:1;min-width:0;height:24px;border:0;outline:0;background:transparent;
   font:600 12px/1 var(--mono);color:var(--title);text-align:center;
   user-select:text;-webkit-user-select:text;
 }
 #spdInput::placeholder{color:var(--dim);font-weight:400}
 #spdApplyBtn{
-  width:22px;height:22px;border-radius:999px;display:grid;place-items:center;flex:none;
+  width:24px;height:24px;border-radius:999px;display:grid;place-items:center;flex:none;
   background:var(--monoSoft);color:var(--title);font:600 11px/1 var(--sans);
   transition:background .12s,color .12s;
 }
 #spdApplyBtn:hover{background:var(--monoFill);color:var(--monoOnFill)}
-.spdPresets{
-  display:inline-flex;align-items:center;gap:2px;overflow:hidden;max-width:180px;opacity:1;
-  transition:max-width .26s cubic-bezier(.22,1,.36,1),opacity .2s ease;
-}
-.spdDiv{width:1px;height:13px;background:var(--line);margin:0 2px;flex:none}
+.spdPopDiv{height:1px;background:var(--line);margin:0 2px}
+.spdPopPresets{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
 .spdPreset{
-  height:26px;padding:0 7px;border-radius:999px;white-space:nowrap;overflow:hidden;
-  max-width:48px;opacity:1;
+  height:27px;padding:0 5px;border-radius:9px;white-space:nowrap;
+  display:grid;place-items:center;
   font:500 11.5px/1 var(--mono);color:var(--muted);
-  transition:background .12s,color .12s,box-shadow .12s,max-width .22s ease,padding .22s ease,opacity .18s ease;
+  transition:background .12s,color .12s,box-shadow .12s,transform .08s;
 }
 .spdPreset:hover{background:var(--hover);color:var(--title)}
-.spdPreset.on{color:var(--title);background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge)}
+.spdPreset:active{transform:scale(.95)}
+.spdPreset.on{color:var(--title);background:var(--monoSoft);box-shadow:inset 0 0 0 1px var(--monoEdge);font-weight:600}
 
 /* Zoom Reset Pill (Monochrome) */
 #zoomPill{
@@ -619,7 +618,6 @@ body.audioMode #shotsDirBtn,
 body.audioMode #fsBtn{display:none!important}
 #audioLoopBtn{display:none}
 body.audioMode #audioLoopBtn{display:grid}
-body.audioMode .spdPresets{max-width:0;opacity:0;pointer-events:none}
 body.audioMode #volSlider{width:44px}
 body.audioMode #volVal{max-width:0;min-width:0;opacity:0}
 body.audioMode #volPill:hover #volDrawer,body.audioMode #volPill.dragging #volDrawer{max-width:60px;padding-right:5px;margin-left:3px}
@@ -675,10 +673,8 @@ body.audioMode.singleItem #nextBtn{display:none!important}
 /* ===== Progressive Smooth Responsive Shrinking (Zero Overlap At Any Window Width!) ===== */
 @media (max-width:1100px){
   .ctrlRow{display:flex;align-items:center;justify-content:space-between;gap:6px}
-  .spdPreset[data-spd="1"]{max-width:0;padding:0;opacity:0;pointer-events:none}
 }
 @media (max-width:990px){
-  .spdPresets{max-width:0;opacity:0;pointer-events:none}
   #volSlider{width:60px}
   #volPill:hover #volDrawer,#volPill.dragging #volDrawer{max-width:110px}
 }
@@ -764,15 +760,23 @@ body.photoMode.photoEditOpen #photoView{right:312px}
 }
 body.photoEditOpen #photoImg{display:none}
 body.photoEditOpen #editCanvasWrap{display:flex;margin-bottom:58px}
-#editPreviewCanvas{display:block;border-radius:4px;background:#0d0d0d}
+#editPreviewCanvas{display:block;border-radius:4px;background:transparent}
 #cropOverlay{position:absolute;inset:0;overflow:visible;pointer-events:auto;touch-action:none}
 #cropMaskWrap{position:absolute;inset:0;overflow:hidden;pointer-events:none;border-radius:4px}
-#cropScrim{position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.62)}
+#cropScrim{
+  position:absolute;box-shadow:0 0 0 9999px rgba(0,0,0,.62);
+  transition:left .26s cubic-bezier(.22,1,.36,1),top .26s cubic-bezier(.22,1,.36,1),width .26s cubic-bezier(.22,1,.36,1),height .26s cubic-bezier(.22,1,.36,1);
+}
 #cropBox{
   position:absolute;border:1.5px solid #fff;
   box-shadow:inset 0 0 0 1px rgba(0,0,0,.35);
   cursor:move;
+  transition:left .26s cubic-bezier(.22,1,.36,1),top .26s cubic-bezier(.22,1,.36,1),width .26s cubic-bezier(.22,1,.36,1),height .26s cubic-bezier(.22,1,.36,1);
 }
+#editCanvasWrap.dragging #cropScrim,
+#editCanvasWrap.dragging #cropBox,
+#editCanvasWrap.noAnim #cropScrim,
+#editCanvasWrap.noAnim #cropBox{transition:none!important}
 .cropGridH,.cropGridV{position:absolute;background:rgba(255,255,255,.32);pointer-events:none}
 .cropGridH{left:0;right:0;height:1px}
 .cropGridV{top:0;bottom:0;width:1px}
@@ -869,18 +873,20 @@ body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){disp
 .peRotBtn{
   height:36px;border-radius:11px;display:grid;place-items:center;
   background:var(--well);box-shadow:var(--edge);color:var(--ink);
-  transition:background .12s,color .12s;
+  transition:background .12s,color .12s,transform .1s;
 }
 .peRotBtn:hover{background:var(--hover);color:var(--title)}
+.peRotBtn:active{transform:scale(.93)}
 .peRotBtn.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1.2px var(--monoEdge)}
 .peRotBtn svg{width:17px;height:17px}
 .peRatioGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .peRatioBtn{
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
   padding:8px 4px;border-radius:11px;background:transparent;color:var(--muted);
-  font:500 10.5px/1.1 var(--sans);transition:background .12s,color .12s,box-shadow .12s;
+  font:500 10.5px/1.1 var(--sans);transition:background .12s,color .12s,box-shadow .16s,transform .1s;
 }
 .peRatioBtn:hover{background:var(--hover);color:var(--title)}
+.peRatioBtn:active{transform:scale(.95)}
 .peRatioBtn.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1.2px var(--monoFill)}
 .peRatioBox{border:1.5px solid currentColor;border-radius:3px;display:block}
 .peFoot{
@@ -1229,7 +1235,7 @@ body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){disp
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.1 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.2 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1411,20 +1417,22 @@ body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){disp
         <div class="capsule" id="spdPill" title="Скорость: Z (−0,1×), C (+0,1×), X (1,0×)">
           <button class="spdStep" onclick="send('adjustSpeed',{delta: -S.speedStep})" title="Замедлить −0,1× (Z)">−</button>
           <div class="spdBox" id="spdBox">
-            <button id="spdReadout" onclick="send('setSpeed',{speed:1.0})" title="Нажми для сброса 1,0× (или впиши выше)">1,0×</button>
+            <button id="spdReadout" onclick="toggleSpeedMenu(event)" title="Нажми для выбора скорости или ввода своей (X — 1,0×)">1,0×</button>
             <div id="spdPop">
-              <input id="spdInput" type="text" inputmode="decimal" maxlength="5" placeholder="1,0" autocomplete="off" spellcheck="false" aria-label="Своя скорость">
-              <button id="spdApplyBtn" onclick="applyCustomSpeed()" title="Применить (Enter)">✓</button>
+              <div class="spdPopRow">
+                <input id="spdInput" type="text" inputmode="decimal" maxlength="5" placeholder="1,0" autocomplete="off" spellcheck="false" aria-label="Своя скорость">
+                <button id="spdApplyBtn" onclick="applyCustomSpeed()" title="Применить (Enter)">✓</button>
+              </div>
+              <div class="spdPopDiv"></div>
+              <div class="spdPopPresets">
+                <button class="spdPreset" data-spd="0.5" onclick="pickSpeedPreset(0.5)">0,5×</button>
+                <button class="spdPreset" data-spd="1" onclick="pickSpeedPreset(1.0)">1×</button>
+                <button class="spdPreset" data-spd="1.5" onclick="pickSpeedPreset(1.5)">1,5×</button>
+                <button class="spdPreset" data-spd="2" onclick="pickSpeedPreset(2.0)">2×</button>
+              </div>
             </div>
           </div>
           <button class="spdStep" onclick="send('adjustSpeed',{delta: S.speedStep})" title="Ускорить +0,1× (C)">+</button>
-          <div class="spdPresets">
-            <span class="spdDiv"></span>
-            <button class="spdPreset" data-spd="0.5" onclick="send('setSpeed',{speed:0.5})">0,5×</button>
-            <button class="spdPreset" data-spd="1" onclick="send('setSpeed',{speed:1.0})">1×</button>
-            <button class="spdPreset" data-spd="1.5" onclick="send('setSpeed',{speed:1.5})">1,5×</button>
-            <button class="spdPreset" data-spd="2" onclick="send('setSpeed',{speed:2.0})">2×</button>
-          </div>
         </div>
       </div>
 
@@ -1543,8 +1551,8 @@ let S = {
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, quickLook: true, filmstripOpen: false, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.7.1';
-let U = { state: 'idle', ver: '', currentVer: '1.7.1', progress: -1, error: '', autoReady: false };
+let appVersion = '1.7.2';
+let U = { state: 'idle', ver: '', currentVer: '1.7.2', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -1741,7 +1749,7 @@ function wakeUi() {
       const keepOpen = hoveringControls || !!activeDrawer || infoOpen || !$('ctxMenu').hidden
         || (isPhoto
           ? (photoEditOpen || pPanning || !$('resizeModalBackdrop').hidden || !$('zoomMenu').hidden)
-          : (P.paused || isSeeking || isPanning || $('spdBox').classList.contains('editing')));
+          : (P.paused || isSeeking || isPanning || $('spdBox').classList.contains('open') || $('spdBox').classList.contains('editing')));
       if (!keepOpen && ((!P.idle && P.hasVideo) || isPhoto)) {
         document.body.classList.add('uiHidden');
       }
@@ -1857,9 +1865,11 @@ hit.addEventListener('wheel', e => {
   if (e.ctrlKey) {
     send('volDelta', { delta: e.deltaY < 0 ? 5 : -5 });
   } else {
-    send('adjustZoom', { delta: e.deltaY < 0 ? 0.12 : -0.12 });
+    const norm = Math.max(-220, Math.min(220, e.deltaY));
+    send('adjustZoom', { delta: -(norm / 100) * 0.14 });
   }
 }, { passive: false });
+hit.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
 
 hit.addEventListener('contextmenu', e => {
   e.preventDefault();
@@ -2444,9 +2454,26 @@ $('plSearch').addEventListener('focus', () => send('inputFocus', { focused: true
 $('plSearch').addEventListener('blur', () => send('inputFocus', { focused: false }));
 $('plSearch').addEventListener('input', renderPlaylist);
 
-/* ===== Custom Speed Input on Hover over Multiplier ===== */
+/* ===== Speed Click Popover (Presets + Custom Input) ===== */
 const spdBox = $('spdBox');
 const spdInput = $('spdInput');
+function toggleSpeedMenu(ev) {
+  if (ev) ev.stopPropagation();
+  const willOpen = !spdBox.classList.contains('open');
+  spdBox.classList.toggle('open', willOpen);
+  if (!willOpen && document.activeElement === spdInput) spdInput.blur();
+  wakeUi();
+}
+function closeSpeedMenu() {
+  if (!spdBox.classList.contains('open') && !spdBox.classList.contains('editing')) return;
+  spdBox.classList.remove('open', 'editing');
+  if (document.activeElement === spdInput) spdInput.blur();
+  wakeUi();
+}
+function pickSpeedPreset(val) {
+  send('setSpeed', { speed: val });
+  closeSpeedMenu();
+}
 function applyCustomSpeed() {
   const raw = (spdInput.value || '').trim().replace(',', '.').replace(/[x×]/gi, '');
   const v = parseFloat(raw);
@@ -2455,9 +2482,10 @@ function applyCustomSpeed() {
   }
   spdInput.value = '';
   spdInput.blur();
+  closeSpeedMenu();
 }
 spdInput.addEventListener('focus', () => {
-  spdBox.classList.add('editing');
+  spdBox.classList.add('editing', 'open');
   send('inputFocus', { focused: true });
   spdInput.value = fmtSpeed(P.speed || 1).replace('×', '');
   spdInput.select();
@@ -2470,9 +2498,12 @@ spdInput.addEventListener('blur', () => {
 });
 spdInput.addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); applyCustomSpeed(); }
-  else if (e.key === 'Escape') { e.preventDefault(); spdInput.value = ''; spdInput.blur(); }
+  else if (e.key === 'Escape') { e.preventDefault(); spdInput.value = ''; closeSpeedMenu(); }
 });
 $('spdApplyBtn').addEventListener('pointerdown', e => e.preventDefault());
+window.addEventListener('pointerdown', e => {
+  if (spdBox.classList.contains('open') && !e.target.closest('#spdBox')) closeSpeedMenu();
+});
 
 /* ===== Drag & Drop ===== */
 let dragDepth = 0;
@@ -2536,7 +2567,8 @@ window.addEventListener('keydown', e => {
     case 'KeyF':
     case 'F11': send('toggleFullscreen'); break;
     case 'Escape':
-      if (!$('ctxMenu').hidden) closeCtxMenu();
+      if (spdBox.classList.contains('open')) closeSpeedMenu();
+      else if (!$('ctxMenu').hidden) closeCtxMenu();
       else if (isFullscreen) send('toggleFullscreen');
       else if (infoOpen) closeInfo();
       else if (activeDrawer) closeDrawer();
@@ -2731,9 +2763,15 @@ const photoView = $('photoView');
 const photoImg = $('photoImg');
 let PH = { active: false, index: -1, total: 0, list: [], current: null };
 let pScale = 1, pFill = false, pPanX = 0, pPanY = 0, pRot = 0, pFlipH = false, pFlipV = false;
+let tgtScale = 1, tgtPanX = 0, tgtPanY = 0;
+let pAnimRaf = 0, pAnimLastTs = 0;
 let pPanning = false, pPanStartX = 0, pPanStartY = 0;
 let photoEditOpen = false;
-let edRot = 0, edFlipH = false, edFlipV = false, edStraighten = 0;
+let edRot = 0, edRotUnwrapped = 0, edFlipH = false, edFlipV = false, edStraighten = 0;
+let animEdRot = 0, animEdFx = 1, animEdFy = 1, animEdStraighten = 0;
+let animEdCw = 0, animEdCh = 0, animEdFit = 0;
+let edAnimRaf = 0, edAnimLastTs = 0;
+let edSrcCanvas = null;
 let edRatioId = 'free', edAspect = 0;
 let crop = { x: 0, y: 0, w: 1, h: 1 };
 let cropDrag = null;
@@ -2817,19 +2855,67 @@ function applyPhotoTransform() {
 
   const fit = getPhotoFitScale();
   const fill = getPhotoFillScale();
-  const canPan = sc > fit * 1.02;
+  const refSc = Math.max(sc, tgtScale);
+  const canPan = refSc > fit * 1.02;
   photoView.classList.toggle('canPan', canPan && !photoEditOpen);
   $('pZoomTxt').textContent = realPct + '%';
-  $('pFillBtn').classList.toggle('on', pFill || (fill > fit * 1.02 && Math.abs(sc - fill) < fill * 0.03));
-  if (!$('zoomMenu').hidden) renderZoomMenu();
+  $('pFillBtn').classList.toggle('on', pFill || (fill > fit * 1.02 && Math.abs(tgtScale - fill) < fill * 0.03));
 }
 
-function photoFitWindow() {
-  pFill = false;
-  pScale = getPhotoFitScale();
-  pPanX = 0; pPanY = 0;
-  closeZoomMenu();
+function stopPhotoAnim() {
+  if (pAnimRaf) { cancelAnimationFrame(pAnimRaf); pAnimRaf = 0; }
+  pAnimLastTs = 0;
+}
+
+function tickPhotoAnim(ts) {
+  pAnimRaf = 0;
+  if (!PH.active || !photoImg.naturalWidth || photoEditOpen) { pAnimLastTs = 0; return; }
+  const dt = pAnimLastTs ? Math.min(0.05, Math.max(0.001, (ts - pAnimLastTs) / 1000)) : 0.016;
+  pAnimLastTs = ts;
+  // Frame-rate independent linear exponential damping -> mathematically ZERO cursor drift!
+  const k = 1 - Math.exp(-18 * dt);
+  const ds = tgtScale - pScale;
+  const dx = tgtPanX - pPanX;
+  const dy = tgtPanY - pPanY;
+  if (Math.abs(ds) / Math.max(1e-5, tgtScale) < 0.0008 && Math.abs(dx) < 0.18 && Math.abs(dy) < 0.18) {
+    pScale = tgtScale;
+    pPanX = tgtPanX;
+    pPanY = tgtPanY;
+    pAnimLastTs = 0;
+    applyPhotoTransform();
+    return;
+  }
+  pScale += ds * k;
+  pPanX += dx * k;
+  pPanY += dy * k;
   applyPhotoTransform();
+  pAnimRaf = requestAnimationFrame(tickPhotoAnim);
+}
+
+function startPhotoAnim() {
+  if (!pAnimRaf) {
+    pAnimLastTs = 0;
+    pAnimRaf = requestAnimationFrame(tickPhotoAnim);
+  }
+}
+
+function photoFitWindow(animate = false) {
+  if (!PH.active || !photoImg.naturalWidth) return;
+  pFill = false;
+  const fit = getPhotoFitScale();
+  closeZoomMenu();
+  if (animate) {
+    tgtScale = fit;
+    tgtPanX = 0;
+    tgtPanY = 0;
+    startPhotoAnim();
+  } else {
+    stopPhotoAnim();
+    pScale = tgtScale = fit;
+    pPanX = tgtPanX = 0;
+    pPanY = tgtPanY = 0;
+    applyPhotoTransform();
+  }
 }
 
 function togglePhotoFillWindow() {
@@ -2837,13 +2923,14 @@ function togglePhotoFillWindow() {
   const fit = getPhotoFitScale();
   const fill = getPhotoFillScale();
   closeZoomMenu();
-  if (pFill || (fill > fit * 1.02 && Math.abs(pScale - fill) < fill * 0.03)) {
-    photoFitWindow();
+  if (pFill || (fill > fit * 1.02 && Math.abs(tgtScale - fill) < fill * 0.03)) {
+    photoFitWindow(true);
   } else {
     pFill = true;
-    pScale = fill > fit * 1.02 ? fill : fit * 1.5;
-    pPanX = 0; pPanY = 0;
-    applyPhotoTransform();
+    tgtScale = fill > fit * 1.02 ? fill : fit * 1.5;
+    tgtPanX = 0;
+    tgtPanY = 0;
+    startPhotoAnim();
   }
 }
 
@@ -2851,16 +2938,17 @@ function setPhotoZoomPct(pct) {
   if (!PH.active || !photoImg.naturalWidth) return;
   const dpr = window.devicePixelRatio || 1;
   pFill = false;
-  pScale = (pct / 100) / dpr;
-  pPanX = 0; pPanY = 0;
+  tgtScale = (pct / 100) / dpr;
+  tgtPanX = 0;
+  tgtPanY = 0;
   closeZoomMenu();
-  applyPhotoTransform();
+  startPhotoAnim();
 }
 
 function renderZoomMenu() {
   const menu = $('zoomMenu');
   const dpr = window.devicePixelRatio || 1;
-  const curPct = Math.round(getPhotoScale() * dpr * 100);
+  const curPct = Math.round((tgtScale || getPhotoScale()) * dpr * 100);
   let best = ZOOM_PRESETS[0], bestDiff = Infinity;
   for (const z of ZOOM_PRESETS) {
     const diff = Math.abs(curPct - z);
@@ -2900,36 +2988,59 @@ window.addEventListener('pointerdown', e => {
 
 function photoZoomBy(factor, clientX, clientY) {
   if (!PH.active || !photoImg.naturalWidth || photoEditOpen) return;
+  closeZoomMenu();
   const dpr = window.devicePixelRatio || 1;
-  const oldSc = getPhotoScale();
-  const minSc = Math.min(0.1 / dpr, getPhotoFitScale() * 0.4);
+  const oldSc = tgtScale > 0 ? tgtScale : getPhotoScale();
+  const fit = getPhotoFitScale();
+  const minSc = Math.min(0.1 / dpr, fit * 0.4);
   const maxSc = 16 / dpr;
   const nextSc = Math.max(minSc, Math.min(maxSc, oldSc * factor));
   pFill = false;
+  let nx = tgtPanX, ny = tgtPanY;
+  const ratio = nextSc / oldSc;
   if (clientX != null && clientY != null) {
     const rect = photoView.getBoundingClientRect();
     const cx = clientX - (rect.left + rect.width / 2);
     const cy = clientY - (rect.top + rect.height / 2);
-    const ratio = nextSc / oldSc;
-    pPanX = cx - (cx - pPanX) * ratio;
-    pPanY = cy - (cy - pPanY) * ratio;
+    nx = cx - (cx - nx) * ratio;
+    ny = cy - (cy - ny) * ratio;
+  } else {
+    nx *= ratio;
+    ny *= ratio;
   }
-  pScale = nextSc;
-  if (pScale <= getPhotoFitScale() * 1.01) { pPanX = 0; pPanY = 0; }
-  applyPhotoTransform();
+  if (nextSc <= fit * 1.01) { nx = 0; ny = 0; }
+  tgtScale = nextSc;
+  tgtPanX = nx;
+  tgtPanY = ny;
+  startPhotoAnim();
 }
 
 photoView.addEventListener('wheel', e => {
   if (!PH.active || photoEditOpen) return;
   e.preventDefault();
-  photoZoomBy(e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX, e.clientY);
+  const dy = Math.max(-240, Math.min(240, e.deltaY));
+  const factor = Math.pow(1.0018, -dy);
+  photoZoomBy(factor, e.clientX, e.clientY);
 }, { passive: false });
 
+photoView.addEventListener('auxclick', e => {
+  if (e.button === 1) e.preventDefault();
+});
+
 photoView.addEventListener('mousedown', e => {
-  if (!PH.active || photoEditOpen || e.button !== 0) return;
-  if (e.target.closest('button')) return;
-  const sc = getPhotoScale();
+  if (!PH.active || photoEditOpen) return;
+  if (e.button === 1) {
+    e.preventDefault();
+    if (!e.target.closest('button')) photoFitWindow(true);
+    return;
+  }
+  if (e.button !== 0 || e.target.closest('button')) return;
+  const sc = Math.max(getPhotoScale(), tgtScale);
   if (sc > getPhotoFitScale() * 1.02) {
+    stopPhotoAnim();
+    tgtScale = pScale;
+    tgtPanX = pPanX;
+    tgtPanY = pPanY;
     pPanning = true;
     pPanStartX = e.clientX - pPanX;
     pPanStartY = e.clientY - pPanY;
@@ -2938,8 +3049,8 @@ photoView.addEventListener('mousedown', e => {
 });
 window.addEventListener('mousemove', e => {
   if (pPanning) {
-    pPanX = e.clientX - pPanStartX;
-    pPanY = e.clientY - pPanStartY;
+    pPanX = tgtPanX = e.clientX - pPanStartX;
+    pPanY = tgtPanY = e.clientY - pPanStartY;
     applyPhotoTransform();
   }
 });
@@ -2952,10 +3063,20 @@ photoView.addEventListener('dblclick', e => {
 });
 window.addEventListener('resize', () => {
   if (!PH.active) return;
-  if (photoEditOpen) renderEditPreview();
-  else if (pFill) { pScale = getPhotoFillScale(); pPanX = 0; pPanY = 0; applyPhotoTransform(); }
-  else if (pScale <= getPhotoFitScale() * 1.06) photoFitWindow();
-  else applyPhotoTransform();
+  if (photoEditOpen) {
+    $('editCanvasWrap').classList.add('noAnim');
+    renderEditPreview(true);
+    requestAnimationFrame(() => $('editCanvasWrap').classList.remove('noAnim'));
+  } else if (pFill) {
+    stopPhotoAnim();
+    pScale = tgtScale = getPhotoFillScale();
+    pPanX = tgtPanX = 0; pPanY = tgtPanY = 0;
+    applyPhotoTransform();
+  } else if (tgtScale <= getPhotoFitScale() * 1.06) {
+    photoFitWindow(false);
+  } else {
+    applyPhotoTransform();
+  }
 });
 
 function toggleFilmstrip() {
@@ -3093,6 +3214,7 @@ function computePhotoHistogram() {
 
 function handlePhotoPayload(m) {
   if (!m.active) {
+    stopPhotoAnim();
     if (photoEditOpen) closePhotoEdit();
     closeResizeModal();
     closeZoomMenu();
@@ -3114,15 +3236,17 @@ function handlePhotoPayload(m) {
   if (!wasActive) S.filmstripOpen = false;
   syncFilmstripUi();
   if (!samePath) {
+    stopPhotoAnim();
     if (photoEditOpen) closePhotoEdit();
     closeResizeModal();
     closeZoomMenu();
-    pRot = 0; pFlipH = false; pFlipV = false; pFill = false; pPanX = 0; pPanY = 0;
+    pRot = 0; pFlipH = false; pFlipV = false; pFill = false;
+    pPanX = tgtPanX = 0; pPanY = tgtPanY = 0;
   }
   photoImg.onload = () => {
-    photoFitWindow();
+    photoFitWindow(false);
     if (infoOpen) { renderInfoPanel(); computePhotoHistogram(); }
-    if (photoEditOpen) renderEditPreview();
+    if (photoEditOpen) { buildEditSrcCanvas(); renderEditPreview(true); }
   };
   photoImg.src = m.current.imgUrl;
   ensureFilmstripRendered(false);
@@ -3130,7 +3254,7 @@ function handlePhotoPayload(m) {
   wakeUi();
 }
 
-/* ===== Edit Mode (Crop + Straighten + Rotate + Flip — Windows Photos Monochrome Style!) ===== */
+/* ===== Edit Mode (Smooth Crop Grid + Smooth Rotate/Flip/Straighten — Windows Photos Monochrome Style!) ===== */
 function inscribeScale(w, h, deg) {
   const rad = Math.abs(deg) * Math.PI / 180;
   if (rad < 1e-4) return 1;
@@ -3143,28 +3267,141 @@ function getEditBaseSize() {
   return (edRot % 180) !== 0 ? { w: nh, h: nw } : { w: nw, h: nh };
 }
 
+function buildEditSrcCanvas() {
+  edSrcCanvas = null;
+  const nw = photoImg.naturalWidth, nh = photoImg.naturalHeight;
+  if (!nw || !nh) return;
+  const maxSide = 1600;
+  if (Math.max(nw, nh) <= maxSide) return;
+  const sc = maxSide / Math.max(nw, nh);
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(nw * sc));
+  cv.height = Math.max(1, Math.round(nh * sc));
+  cv.getContext('2d').drawImage(photoImg, 0, 0, cv.width, cv.height);
+  edSrcCanvas = cv;
+}
+
+function stopEditAnim() {
+  if (edAnimRaf) { cancelAnimationFrame(edAnimRaf); edAnimRaf = 0; }
+  edAnimLastTs = 0;
+}
+
+function getEditTargets() {
+  const base = getEditBaseSize();
+  const availW = Math.max(160, photoView.clientWidth - 56);
+  const availH = Math.max(160, photoView.clientHeight - 134);
+  const fit = Math.min(availW / base.w, availH / base.h);
+  return {
+    cw: Math.max(60, Math.round(base.w * fit)),
+    ch: Math.max(60, Math.round(base.h * fit)),
+    fit,
+    rot: edRotUnwrapped,
+    fx: edFlipH ? -1 : 1,
+    fy: edFlipV ? -1 : 1,
+    straighten: edStraighten
+  };
+}
+
+function drawEditFrame(cw, ch, fit, rotDeg, fx, fy, straightenDeg) {
+  const cv = $('editPreviewCanvas');
+  if (!cv || !photoImg.naturalWidth) return;
+  const rW = Math.max(60, Math.round(cw));
+  const rH = Math.max(60, Math.round(ch));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.style.width = rW + 'px';
+  cv.style.height = rH + 'px';
+  const pxW = Math.round(rW * dpr), pxH = Math.round(rH * dpr);
+  if (cv.width !== pxW || cv.height !== pxH) { cv.width = pxW; cv.height = pxH; }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rW, rH);
+
+  const k = inscribeScale(Math.max(1, rW), Math.max(1, rH), straightenDeg);
+  const sx = Math.abs(fx) < 0.01 ? (fx < 0 ? -0.01 : 0.01) : fx;
+  const sy = Math.abs(fy) < 0.01 ? (fy < 0 ? -0.01 : 0.01) : fy;
+  ctx.save();
+  ctx.translate(rW / 2, rH / 2);
+  ctx.rotate(straightenDeg * Math.PI / 180);
+  ctx.scale(k, k);
+  ctx.scale(sx, sy);
+  ctx.rotate(rotDeg * Math.PI / 180);
+  const nw = photoImg.naturalWidth * fit;
+  const nh = photoImg.naturalHeight * fit;
+  ctx.drawImage(edSrcCanvas || photoImg, -nw / 2, -nh / 2, nw, nh);
+  ctx.restore();
+}
+
+function tickEditAnim(ts) {
+  edAnimRaf = 0;
+  if (!photoEditOpen || !photoImg.naturalWidth) { edAnimLastTs = 0; return; }
+  const dt = edAnimLastTs ? Math.min(0.05, Math.max(0.001, (ts - edAnimLastTs) / 1000)) : 0.016;
+  edAnimLastTs = ts;
+  const k = 1 - Math.exp(-15 * dt);
+  const t = getEditTargets();
+
+  const dRot = t.rot - animEdRot;
+  const dFx = t.fx - animEdFx;
+  const dFy = t.fy - animEdFy;
+  const dStr = t.straighten - animEdStraighten;
+  const dCw = t.cw - animEdCw;
+  const dCh = t.ch - animEdCh;
+  const dFit = t.fit - animEdFit;
+
+  const done = Math.abs(dRot) < 0.12 && Math.abs(dFx) < 0.006 && Math.abs(dFy) < 0.006
+    && Math.abs(dStr) < 0.06 && Math.abs(dCw) < 0.35 && Math.abs(dCh) < 0.35
+    && Math.abs(dFit) / Math.max(1e-5, t.fit) < 0.001;
+
+  if (done) {
+    animEdRot = edRotUnwrapped = edRot;
+    animEdFx = t.fx; animEdFy = t.fy; animEdStraighten = t.straighten;
+    animEdCw = t.cw; animEdCh = t.ch; animEdFit = t.fit;
+    edAnimLastTs = 0;
+    drawEditFrame(animEdCw, animEdCh, animEdFit, animEdRot, animEdFx, animEdFy, animEdStraighten);
+    return;
+  }
+
+  animEdRot += dRot * k;
+  animEdFx += dFx * k;
+  animEdFy += dFy * k;
+  animEdStraighten += dStr * k;
+  animEdCw += dCw * k;
+  animEdCh += dCh * k;
+  animEdFit += dFit * k;
+  drawEditFrame(animEdCw, animEdCh, animEdFit, animEdRot, animEdFx, animEdFy, animEdStraighten);
+  edAnimRaf = requestAnimationFrame(tickEditAnim);
+}
+
 function openPhotoEdit() {
   if (!PH.active || !photoImg.naturalWidth) return;
   if (activeDrawer) closeDrawer();
   if (infoOpen) closeInfo();
   closeResizeModal();
+  stopPhotoAnim();
+  stopEditAnim();
   photoEditOpen = true;
-  edRot = pRot; edFlipH = pFlipH; edFlipV = pFlipV; edStraighten = 0;
+  edRot = pRot; edRotUnwrapped = pRot; edFlipH = pFlipH; edFlipV = pFlipV; edStraighten = 0;
   edRatioId = 'free'; edAspect = 0;
   crop = { x: 0, y: 0, w: 1, h: 1 };
+  buildEditSrcCanvas();
   $('edStraighten').value = '0';
   $('edDegVal').textContent = '0°';
   $('edFlipH').classList.toggle('on', edFlipH);
   $('edFlipV').classList.toggle('on', edFlipV);
   buildRatioGrid();
+  $('editCanvasWrap').classList.add('noAnim');
   document.body.classList.add('photoEditOpen');
   $('photoEditDrawer').classList.add('open');
   $('pEditBtn').classList.add('on');
-  setTimeout(renderEditPreview, 40);
+  setTimeout(() => {
+    renderEditPreview(true);
+    requestAnimationFrame(() => requestAnimationFrame(() => $('editCanvasWrap').classList.remove('noAnim')));
+  }, 40);
 }
 
 function closePhotoEdit() {
   if (!photoEditOpen) return;
+  stopEditAnim();
+  edSrcCanvas = null;
   photoEditOpen = false;
   document.body.classList.remove('photoEditOpen');
   $('photoEditDrawer').classList.remove('open');
@@ -3178,7 +3415,11 @@ function togglePhotoEdit() {
 }
 
 function resetPhotoEdit() {
-  edRot = 0; edFlipH = false; edFlipV = false; edStraighten = 0;
+  // Shortest angular path back to 0° mod 360°
+  const nearestZero = Math.round(edRotUnwrapped / 360) * 360;
+  edRot = 0;
+  edRotUnwrapped = nearestZero;
+  edFlipH = false; edFlipV = false; edStraighten = 0;
   edRatioId = 'free'; edAspect = 0;
   crop = { x: 0, y: 0, w: 1, h: 1 };
   $('edStraighten').value = '0';
@@ -3186,14 +3427,15 @@ function resetPhotoEdit() {
   $('edFlipH').classList.remove('on');
   $('edFlipV').classList.remove('on');
   buildRatioGrid();
-  renderEditPreview();
+  renderEditPreview(false);
 }
 
 function editRotate(deg) {
   edRot = ((edRot + deg) % 360 + 360) % 360;
+  edRotUnwrapped += deg;
   if (edRatioId !== 'free') applyAspectToCrop();
   else crop = { x: 0, y: 0, w: 1, h: 1 };
-  renderEditPreview();
+  renderEditPreview(false);
 }
 
 function editFlip(axis) {
@@ -3201,7 +3443,7 @@ function editFlip(axis) {
   else edFlipV = !edFlipV;
   $('edFlipH').classList.toggle('on', edFlipH);
   $('edFlipV').classList.toggle('on', edFlipV);
-  renderEditPreview();
+  renderEditPreview(false);
 }
 
 function selectEditRatio(id) {
@@ -3227,48 +3469,30 @@ function applyAspectToCrop() {
 
 $('edStraighten').addEventListener('input', e => {
   edStraighten = parseFloat(e.target.value) || 0;
+  animEdStraighten = edStraighten;
   const txt = (edStraighten > 0 ? '+' : '') + (Math.abs(edStraighten % 1) > 0.01 ? edStraighten.toFixed(1) : Math.round(edStraighten)) + '°';
   $('edDegVal').textContent = txt.replace('.', S.lang === 'ru' ? ',' : '.');
-  renderEditPreview();
+  if (!edAnimRaf) drawEditFrame(animEdCw, animEdCh, animEdFit, animEdRot, animEdFx, animEdFy, animEdStraighten);
 });
 $('edStraighten').addEventListener('dblclick', () => {
   edStraighten = 0;
   $('edStraighten').value = '0';
   $('edDegVal').textContent = '0°';
-  renderEditPreview();
+  renderEditPreview(false);
 });
 
-function renderEditPreview() {
+function renderEditPreview(instant = false) {
   if (!photoEditOpen || !photoImg.naturalWidth) return;
-  const base = getEditBaseSize();
-  const availW = Math.max(160, photoView.clientWidth - 56);
-  const availH = Math.max(160, photoView.clientHeight - 134);
-  const fit = Math.min(availW / base.w, availH / base.h);
-  const cw = Math.max(60, Math.round(base.w * fit));
-  const ch = Math.max(60, Math.round(base.h * fit));
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-  const cv = $('editPreviewCanvas');
-  cv.style.width = cw + 'px';
-  cv.style.height = ch + 'px';
-  cv.width = Math.round(cw * dpr);
-  cv.height = Math.round(ch * dpr);
-  const ctx = cv.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cw, ch);
-
-  const k = inscribeScale(base.w, base.h, edStraighten);
-  ctx.save();
-  ctx.translate(cw / 2, ch / 2);
-  ctx.rotate(edStraighten * Math.PI / 180);
-  ctx.scale(k, k);
-  ctx.scale(edFlipH ? -1 : 1, edFlipV ? -1 : 1);
-  ctx.rotate(edRot * Math.PI / 180);
-  const nw = photoImg.naturalWidth * fit;
-  const nh = photoImg.naturalHeight * fit;
-  ctx.drawImage(photoImg, -nw / 2, -nh / 2, nw, nh);
-  ctx.restore();
-
+  const t = getEditTargets();
+  if (instant || animEdCw <= 0) {
+    stopEditAnim();
+    animEdRot = t.rot; animEdFx = t.fx; animEdFy = t.fy; animEdStraighten = t.straighten;
+    animEdCw = t.cw; animEdCh = t.ch; animEdFit = t.fit;
+    drawEditFrame(animEdCw, animEdCh, animEdFit, animEdRot, animEdFx, animEdFy, animEdStraighten);
+  } else if (!edAnimRaf) {
+    edAnimLastTs = 0;
+    edAnimRaf = requestAnimationFrame(tickEditAnim);
+  }
   renderCropBox();
 }
 
@@ -3288,6 +3512,7 @@ $('cropOverlay').addEventListener('pointerdown', e => {
   const handle = e.target.closest('.cropHandle')?.dataset.h || (e.target.closest('#cropBox') ? 'move' : '');
   if (!handle) return;
   e.preventDefault();
+  $('editCanvasWrap').classList.add('dragging');
   const rect = $('cropOverlay').getBoundingClientRect();
   cropDrag = { handle, rect, startX: e.clientX, startY: e.clientY, orig: { ...crop } };
   $('cropOverlay').setPointerCapture(e.pointerId);
@@ -3333,7 +3558,13 @@ $('cropOverlay').addEventListener('pointermove', e => {
   renderCropBox();
 });
 
-$('cropOverlay').addEventListener('pointerup', () => { cropDrag = null; });
+const endCropDrag = () => {
+  if (!cropDrag) return;
+  cropDrag = null;
+  $('editCanvasWrap').classList.remove('dragging');
+};
+$('cropOverlay').addEventListener('pointerup', endCropDrag);
+$('cropOverlay').addEventListener('pointercancel', endCropDrag);
 
 function renderCurrentPhotoPngDataUrl() {
   const nw = photoImg.naturalWidth, nh = photoImg.naturalHeight;
@@ -3498,14 +3729,14 @@ window.chrome?.webview?.addEventListener('message', e => {
       if (!PH.active) break;
       if (m.action === 'toggleEdit') togglePhotoEdit();
       else if (m.action === 'toggleFilmstrip') toggleFilmstrip();
-      else if (m.action === 'fit') photoFitWindow();
+      else if (m.action === 'fit') photoFitWindow(true);
       else if (m.action === 'zoom') photoZoomBy(m.factor || 1.25);
       else if (m.action === 'print') printCurrentPhoto();
       else if (m.action === 'saveEdit' && photoEditOpen) savePhotoEdit(true);
       else if (m.action === 'editSaved') closePhotoEdit();
       else if (m.action === 'rotate') {
         if (photoEditOpen) editRotate(m.deg || 90);
-        else { pRot = ((pRot + (m.deg || 90)) % 360 + 360) % 360; photoFitWindow(); }
+        else { pRot = ((pRot + (m.deg || 90)) % 360 + 360) % 360; photoFitWindow(true); }
       }
       else if (m.action === 'flipH') {
         if (photoEditOpen) editFlip('h');
@@ -3545,7 +3776,8 @@ window.chrome?.webview?.addEventListener('message', e => {
       toggleInfo();
       break;
     case 'escape':
-      if (!$('zoomMenu').hidden) closeZoomMenu();
+      if (spdBox.classList.contains('open')) closeSpeedMenu();
+      else if (!$('zoomMenu').hidden) closeZoomMenu();
       else if (!$('resizeModalBackdrop').hidden) closeResizeModal();
       else if (photoEditOpen) closePhotoEdit();
       else if (!$('ctxMenu').hidden) closeCtxMenu();
