@@ -28,7 +28,7 @@ namespace YaytsePlayer
     /// </summary>
     public sealed class UpdateManager : IDisposable
     {
-        public const string AppVersion = "1.7.0";
+        public const string AppVersion = "1.7.1";
         public const string Repo = "7owori/yaytseplayer";
         private const string LatestReleaseApi = "https://api.github.com/repos/" + Repo + "/releases/latest";
 

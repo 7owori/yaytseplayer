@@ -60,10 +60,33 @@ namespace YaytsePlayer
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinSize { public int cx, cy; }
+
+        [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellItemImageFactory
+        {
+            [PreserveSig]
+            int GetImage(WinSize size, int flags, out IntPtr phbm);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        private static extern int SHCreateItemFromParsingName(
+            [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+            IntPtr pbc,
+            ref Guid riid,
+            [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        private static readonly Guid IID_IShellItemImageFactory = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+        private static readonly System.Threading.SemaphoreSlim ThumbSemaphore = new System.Threading.SemaphoreSlim(4, 4);
+
         private static readonly object ThumbLock = new object();
         private static readonly Dictionary<string, byte[]> ThumbCache = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         private static readonly LinkedList<string> ThumbLru = new LinkedList<string>();
-        private const int MaxThumbCache = 220;
+        private const int MaxThumbCache = 320;
 
         public static string GetMimeType(string path)
         {
@@ -212,6 +235,93 @@ namespace YaytsePlayer
             }
         }
 
+        private static byte[] TryShellThumbnailJpeg(string path, int maxW, int maxH)
+        {
+            IShellItemImageFactory factory = null;
+            IntPtr hbm = IntPtr.Zero;
+            try
+            {
+                Guid iid = IID_IShellItemImageFactory;
+                int hr = SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory);
+                if (hr != 0 || factory == null) return null;
+
+                var sz = new WinSize { cx = maxW, cy = maxH };
+                // SIIGBF_BIGGERSIZEOK (0x01) | SIIGBF_THUMBNAILONLY (0x08) -> hits instant Windows Shell thumbnail cache!
+                hr = factory.GetImage(sz, 0x09, out hbm);
+                if (hr != 0 || hbm == IntPtr.Zero)
+                {
+                    // Fallback: SIIGBF_RESIZETOFIT (0x00) | SIIGBF_THUMBNAILONLY (0x08)
+                    hr = factory.GetImage(sz, 0x08, out hbm);
+                }
+                if (hr != 0 || hbm == IntPtr.Zero) return null;
+
+                using (var bmp = Image.FromHbitmap(hbm))
+                    return EncodeJpeg(bmp, 80);
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if (hbm != IntPtr.Zero) try { DeleteObject(hbm); } catch { }
+                if (factory != null) try { Marshal.ReleaseComObject(factory); } catch { }
+            }
+        }
+
+        private static byte[] TryExifThumbnailJpeg(string path)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var img = Image.FromStream(fs, false, false))
+                {
+                    // 0x501B = PropertyTagThumbnailData (instant embedded JPEG preview inside DSLR/phone JPGs!)
+                    if (!img.PropertyIdList.Contains(0x501B)) return null;
+                    var prop = img.GetPropertyItem(0x501B);
+                    if (prop == null || prop.Value == null || prop.Value.Length < 256) return null;
+                    int orient = 1;
+                    try
+                    {
+                        if (img.PropertyIdList.Contains(0x0112))
+                        {
+                            var op = img.GetPropertyItem(0x0112);
+                            if (op != null && op.Value != null && op.Value.Length >= 2)
+                                orient = BitConverter.ToUInt16(op.Value, 0);
+                        }
+                    }
+                    catch { }
+                    if (orient == 1) return prop.Value;
+                    using (var ms = new MemoryStream(prop.Value))
+                    using (var tb = Image.FromStream(ms, false, false))
+                    {
+                        ApplyExifOrientationValue(tb, orient);
+                        return EncodeJpeg(tb, 80);
+                    }
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static void ApplyExifOrientationValue(Image img, int orient)
+        {
+            RotateFlipType rf = RotateFlipType.RotateNoneFlipNone;
+            switch (orient)
+            {
+                case 2: rf = RotateFlipType.RotateNoneFlipX; break;
+                case 3: rf = RotateFlipType.Rotate180FlipNone; break;
+                case 4: rf = RotateFlipType.Rotate180FlipX; break;
+                case 5: rf = RotateFlipType.Rotate90FlipX; break;
+                case 6: rf = RotateFlipType.Rotate90FlipNone; break;
+                case 7: rf = RotateFlipType.Rotate270FlipX; break;
+                case 8: rf = RotateFlipType.Rotate270FlipNone; break;
+            }
+            if (rf != RotateFlipType.RotateNoneFlipNone) img.RotateFlip(rf);
+        }
+
         public static byte[] GetThumbnailBytes(string path, out string mime)
         {
             mime = "image/jpeg";
@@ -229,50 +339,73 @@ namespace YaytsePlayer
             }
 
             byte[] result = null;
-            if (IsGdiStaticDecodable(path))
+            ThumbSemaphore.Wait();
+            try
             {
-                try
+                // Double-check cache after acquiring semaphore
+                lock (ThumbLock)
                 {
-                    bool anim;
-                    using (var src = LoadBitmapUnlocked(path, out anim))
+                    byte[] cached;
+                    if (ThumbCache.TryGetValue(key, out cached))
+                        return cached;
+                }
+
+                // 1. Lightning-fast Windows Shell thumbnail cache (handles 25MP+ DSLR JPG, PNG, WebP, HEIC, AVIF in ~1ms!)
+                result = TryShellThumbnailJpeg(path, 160, 120);
+
+                // 2. Embedded EXIF thumbnail inside camera JPEGs (~2ms, zero full-res decode!)
+                if (result == null && IsGdiStaticDecodable(path))
+                    result = TryExifThumbnailJpeg(path);
+
+                // 3. Full GDI+ fallback only if both Shell cache & EXIF missed
+                if (result == null && IsGdiStaticDecodable(path))
+                {
+                    try
                     {
-                        if (src != null)
+                        bool anim;
+                        using (var src = LoadBitmapUnlocked(path, out anim))
                         {
-                            int maxW = 148, maxH = 104;
-                            double sc = Math.Min(1.0, Math.Min((double)maxW / src.Width, (double)maxH / src.Height));
-                            int tw = Math.Max(1, (int)Math.Round(src.Width * sc));
-                            int th = Math.Max(1, (int)Math.Round(src.Height * sc));
-                            using (var dst = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
+                            if (src != null)
                             {
-                                using (var g = Graphics.FromImage(dst))
+                                int maxW = 148, maxH = 104;
+                                double sc = Math.Min(1.0, Math.Min((double)maxW / src.Width, (double)maxH / src.Height));
+                                int tw = Math.Max(1, (int)Math.Round(src.Width * sc));
+                                int th = Math.Max(1, (int)Math.Round(src.Height * sc));
+                                using (var dst = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
                                 {
-                                    g.Clear(Color.FromArgb(24, 24, 24));
-                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                                    g.SmoothingMode = SmoothingMode.HighQuality;
-                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                                    g.DrawImage(src, 0, 0, tw, th);
+                                    using (var g = Graphics.FromImage(dst))
+                                    {
+                                        g.Clear(Color.FromArgb(24, 24, 24));
+                                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                        g.SmoothingMode = SmoothingMode.HighQuality;
+                                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                                        g.DrawImage(src, 0, 0, tw, th);
+                                    }
+                                    result = EncodeJpeg(dst, 80);
                                 }
-                                result = EncodeJpeg(dst, 80);
                             }
                         }
                     }
+                    catch { }
                 }
-                catch { }
-            }
 
-            if (result == null && IsBrowserNativeImage(path))
-            {
-                // For WebP / AVIF / SVG thumbnails, serve original directly (browser scales cleanly!)
-                try
+                if (result == null && IsBrowserNativeImage(path))
                 {
-                    var fi = new FileInfo(path);
-                    if (fi.Length < 12 * 1024 * 1024)
+                    try
                     {
-                        mime = GetMimeType(path);
-                        return ReadFileUnlocked(path);
+                        var fi = new FileInfo(path);
+                        if (fi.Length < 8 * 1024 * 1024)
+                        {
+                            mime = GetMimeType(path);
+                            return ReadFileUnlocked(path);
+                        }
                     }
+                    catch { }
                 }
-                catch { }
+            }
+            finally
+            {
+                ThumbSemaphore.Release();
             }
 
             if (result != null)

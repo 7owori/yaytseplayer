@@ -136,6 +136,7 @@ namespace YaytsePlayer
         private readonly List<string> _photoList = new List<string>();
         private int _photoIndex = -1;
         private long _photoVersion = 1;
+        private bool _photoListDirty = true;
 
         private bool _webReady = false;
         private bool _mpvReady = false;
@@ -822,8 +823,6 @@ namespace YaytsePlayer
                     case Keys.R: PostJson(new { type = "photoAction", action = "rotate", deg = shift ? -90 : 90 }); return true;
                     case Keys.H: PostJson(new { type = "photoAction", action = "flipH" }); return true;
                     case Keys.V: PostJson(new { type = "photoAction", action = "flipV" }); return true;
-                    case Keys.D1:
-                    case Keys.NumPad1: PostJson(new { type = "photoAction", action = "toggleActual" }); return true;
                     case Keys.D0:
                     case Keys.NumPad0: PostJson(new { type = "photoAction", action = "fit" }); return true;
                     case Keys.Oemplus:
@@ -1007,6 +1006,7 @@ namespace YaytsePlayer
             }
 
             _isPhotoMode = true;
+            _photoListDirty = true;
             SelectPhotoIndex(_photoIndex);
         }
 
@@ -1058,6 +1058,7 @@ namespace YaytsePlayer
             if (PhotoTools.MoveToRecycleBin(victim))
             {
                 if (idx >= 0 && idx < _photoList.Count) _photoList.RemoveAt(idx);
+                _photoListDirty = true;
                 SendToast(_settings.lang == "en" ? "Moved to Recycle Bin" : "Перемещено в корзину");
                 if (_photoList.Count == 0)
                 {
@@ -1124,6 +1125,7 @@ namespace YaytsePlayer
             }
 
             _photoVersion++;
+            _photoListDirty = true;
             if (overwrite)
             {
                 PushPhotoState();
@@ -1182,6 +1184,7 @@ namespace YaytsePlayer
             }
 
             _photoVersion++;
+            _photoListDirty = true;
             if (overwrite)
             {
                 PushPhotoState();
@@ -1202,7 +1205,7 @@ namespace YaytsePlayer
             }
         }
 
-        private void PushPhotoState()
+        private void PushPhotoState(bool includeList = false)
         {
             if (!_webReady || IsDisposed) return;
             if (!_isPhotoMode || string.IsNullOrEmpty(_photoPath))
@@ -1213,18 +1216,26 @@ namespace YaytsePlayer
 
             var meta = PhotoTools.GetImageMeta(_photoPath);
             string verStr = _photoVersion.ToString(CultureInfo.InvariantCulture);
-            var listPayload = _photoList.Select(p => new
+            bool sendList = includeList || _photoListDirty;
+            _photoListDirty = false;
+
+            object[] listPayload = null;
+            if (sendList)
             {
-                path = p,
-                name = Path.GetFileName(p),
-                thumbUrl = "https://media.yaytseplayer/thumb?p=" + Uri.EscapeDataString(p) + "&v=" + verStr
-            }).ToArray();
+                listPayload = _photoList.Select(p => (object)new
+                {
+                    path = p,
+                    name = Path.GetFileName(p),
+                    thumbUrl = "https://media.yaytseplayer/thumb?p=" + Uri.EscapeDataString(p) + "&v=" + verStr
+                }).ToArray();
+            }
 
             PostJson(new
             {
                 type = "photo",
                 active = true,
                 index = _photoIndex,
+                total = _photoList.Count,
                 list = listPayload,
                 current = new
                 {
@@ -1948,7 +1959,7 @@ namespace YaytsePlayer
                 state = _mpvReady ? _mpv.GetSnapshot() : new MpvStateSnapshot(),
                 fullscreen = _isFullscreen
             });
-            if (_isPhotoMode) PushPhotoState();
+            if (_isPhotoMode) PushPhotoState(true);
         }
 
         private void PushSettings()

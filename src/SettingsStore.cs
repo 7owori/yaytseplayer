@@ -53,7 +53,7 @@ namespace YaytsePlayer
             quickLookW = 0;
             quickLookH = 0;
             quickLookZoom = 0.0;
-            filmstripOpen = true;
+            filmstripOpen = false;
             lastSeenVersion = "";
             loopMode = "off";
             screenshotDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "YaytsePlayer");
@@ -95,8 +95,7 @@ namespace YaytsePlayer
                             s.autoUpdate = true;
                         if (text.IndexOf("\"quickLook\"", StringComparison.OrdinalIgnoreCase) < 0)
                             s.quickLook = true;
-                        if (text.IndexOf("\"filmstripOpen\"", StringComparison.OrdinalIgnoreCase) < 0)
-                            s.filmstripOpen = true;
+                        s.filmstripOpen = false;
                         if (s.quickLookZoom < -1.5 || s.quickLookZoom > 3.5) s.quickLookZoom = 0.0;
                         if (s.lastSeenVersion == null) s.lastSeenVersion = "";
                         if (s.recent == null) s.recent = new List<RecentItem>();
