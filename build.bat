@@ -18,6 +18,6 @@ set CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe
   /r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF\PresentationCore.dll ^
   /r:Microsoft.Web.WebView2.Core.dll ^
   /r:Microsoft.Web.WebView2.WinForms.dll ^
-  src\Program.cs src\SettingsStore.cs src\MpvEngine.cs src\AudioSpectrum.cs src\PhotoTools.cs src\UpdateManager.cs src\QuickLook.cs src\PlayerForm.cs
+  src\Program.cs src\SettingsStore.cs src\MpvEngine.cs src\AudioSpectrum.cs src\PhotoTools.cs src\DocumentPreview.cs src\UpdateManager.cs src\QuickLook.cs src\PlayerForm.cs
 if errorlevel 1 exit /b 1
 echo Build succeeded: YaytsePlayer.exe

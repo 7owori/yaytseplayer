@@ -18,7 +18,15 @@
 
 1. Скачай [`YaytsePlayer-Setup.exe`](../../releases/latest/download/YaytsePlayer-Setup.exe) (или открой страницу [последнего релиза](../../releases/latest)).
 2. Запусти установщик — права администратора не нужны. Плеер ставится в папку пользователя, добавляет ярлыки и регистрируется в «Открыть с помощью» и «Приложениях по умолчанию» (для видео и аудио используются разные иконки).
-3. Перетащи любой видео- или аудиофайл в окно либо открой его прямо из Проводника.
+3. Перетащи видео, музыку или изображение в окно либо открой файл из Проводника.
+
+### Просмотр ARW и PSD
+
+Выдели файл в Проводнике и нажми `Пробел`. Колесо меняет масштаб, `1` показывает фактический размер предпросмотра, `0` вписывает кадр в окно. Для перехода в основной плеер нажми `Enter`. Там же доступна плёнка миниатюр по `L`.
+
+- **ARW.** Плеер выбирает самое крупное встроенное JPEG-превью камеры и учитывает ориентацию снимка. Разрешение превью зависит от камеры. Проявка RAW и правки из XMP не применяются.
+- **PSD.** Плеер показывает сохранённое сводное изображение. Если его нет, используется доступная миниатюра с соответствующей пометкой. Для полного просмотра сохрани PSD с максимальной совместимостью. Большие холсты ограничены 24 Мп и 8192 пикселями по длинной стороне. Цвета CMYK и HDR при просмотре приблизительные.
+- Оба формата доступны только для просмотра. Редактирование, изменение размера файла и удаление в плеере отключены. При изменении размера окна QuickLook временно использует быстрый режим отрисовки.
 
 Обновляется плеер сам: проверяет новые версии при запуске и раз в 20 минут, а также по кнопке **Настройки → «Проверить обновления»**. Заново скачивать установщик не нужно.
 
@@ -70,10 +78,13 @@
 | `src/MpvEngine.cs` | обёртка над `libmpv-2.dll`, GPU-шейдеры отражения, зум, панорамирование, кеш метаданных |
 | `src/AudioSpectrum.cs` | захват звука процесса через WASAPI Process Loopback и 2048-точечный FFT |
 | `src/PhotoTools.cs` | разблокированная загрузка изображений с EXIF, миниатюры для плёнки, бикубический ресайз, печать и Корзина |
+| `src/DocumentPreview.cs` | чтение встроенных JPEG из ARW и сводного изображения или миниатюры PSD |
 | `src/QuickLook.cs` | фоновый трей-агент, перехват `Space` в Проводнике/Рабочем столе и нативное окно быстрого просмотра с памятью масштаба |
 | `src/UpdateManager.cs` | проверка релизов на GitHub, фоновая загрузка и автоматическая установка обновлений |
 | `ui/ui.html` | весь интерфейс плеера одним файлом |
 | `installer/` | установщик (`Setup.cs`) и деинсталлятор (`Uninstall.cs`) с регистрацией видео/аудио иконок |
+
+Запусти `tests/run.ps1` из PowerShell для проверки декодеров на тестовых файлах. Тесты не запускают установщик.
 
 ## Лицензирование
 
@@ -93,6 +104,7 @@ YaytsePlayer is a minimalist monochrome Windows desktop player for all video and
 - Smooth speed stepping (`Z`/`C` ±0.1×, `X` reset, presets `0.5×` / `1×` / `1.5×` / `2×`, pitch preservation).
 - `←`/`→` ±15s seek, `Shift+←`/`→` single-frame step, mouse-wheel zoom + LMB pan, `±90°` rotation (`R`), GPU H/V flip (`H`/`V`), PNG screenshots (`S`).
 - Spacebar Quick Preview (QuickLook) directly from Windows 10/11 Explorer (including tabs) and Desktop — press `Space` to peek, `Enter` to continue in the full player.
+- Read-only Sony ARW and Photoshop PSD previews in QuickLook and the main window. The viewer uses the camera JPEG or the saved composite. Enable Maximize Compatibility in Photoshop to include a composite. If only a thumbnail is available, the viewer labels it.
 - Real-time file metadata panel (`I`) with a live dynamic RGB + Luminance color histogram.
 - Compact audio mini-player with a real 32-band WASAPI Process Loopback FFT visualizer.
 - Dark & light monochrome themes, Russian & English UI, auto-hiding translucent bottom bar (2.5s AFK).
