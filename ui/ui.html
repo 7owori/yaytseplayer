@@ -749,6 +749,14 @@ body.photoMode.photoEditOpen #photoView{right:312px}
   overflow:hidden;user-select:none;transition:right .24s cubic-bezier(.22,1,.36,1);
 }
 #photoView.canPan{cursor:grab}
+#previewNote{
+  position:absolute;top:14px;left:14px;z-index:2;max-width:calc(100% - 28px);
+  border-radius:12px;padding:7px 12px;background:var(--barBg);box-shadow:var(--edge);
+  color:var(--title);font:500 12px/1.35 var(--sans);pointer-events:none;
+}
+#previewNote.error{top:50%;left:50%;width:max-content;transform:translate(-50%,-50%);text-align:center}
+body.uiHidden #previewNote:not(.error){opacity:0}
+body.previewOnly :is(#pDelBtn,#pResizeBtn,#pEditBtn),body.previewError #pPrintBtn{display:none!important}
 #photoView.panning{cursor:grabbing}
 #photoImg{
   position:absolute;left:50%;top:50%;max-width:none;max-height:none;
@@ -1027,6 +1035,7 @@ body.booting #bottomScrim{display:none!important}
 
 <!-- Full-Window Monochrome Photo Viewer Stage -->
 <div id="photoView" hidden>
+  <div id="previewNote" role="status" hidden></div>
   <img id="photoImg" crossorigin="anonymous" alt="" draggable="false">
   <div id="editCanvasWrap">
     <canvas id="editPreviewCanvas"></canvas>
@@ -1239,7 +1248,7 @@ body.booting #bottomScrim{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.7.4 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.0 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1555,8 +1564,8 @@ let S = {
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, quickLook: true, filmstripOpen: false, loopMode: 'off', screenshotDir: '', recent: []
 };
-let appVersion = '1.7.4';
-let U = { state: 'idle', ver: '', currentVer: '1.7.4', progress: -1, error: '', autoReady: false };
+let appVersion = '1.8.0';
+let U = { state: 'idle', ver: '', currentVer: '1.8.0', progress: -1, error: '', autoReady: false };
 let updHoldUntil = 0;
 let updReadyToasted = '';
 let P = {
@@ -2772,7 +2781,8 @@ requestAnimationFrame(drawHistogram);
 
 /* ===== Photo Viewer, Lazy Filmstrip, Fill-Window, Zoom Presets, Edit (Crop/Straighten/Rotate/Flip), Resize & Print ===== */
 const photoView = $('photoView');
-const photoImg = $('photoImg');
+let photoImg = $('photoImg');
+let followPhotoFit = true, photoResizeRaf = 0, panRaf = 0;
 let PH = { active: false, index: -1, total: 0, list: [], current: null };
 let pScale = 1, pFill = false, pPanX = 0, pPanY = 0, pRot = 0, pFlipH = false, pFlipV = false;
 let tgtScale = 1, tgtPanX = 0, tgtPanY = 0;
@@ -2913,6 +2923,7 @@ function startPhotoAnim() {
 
 function photoFitWindow(animate = false) {
   if (!PH.active || !photoImg.naturalWidth) return;
+  followPhotoFit = true;
   pFill = false;
   const fit = getPhotoFitScale();
   closeZoomMenu();
@@ -2938,6 +2949,7 @@ function togglePhotoFillWindow() {
   if (pFill || (fill > fit * 1.02 && Math.abs(tgtScale - fill) < fill * 0.03)) {
     photoFitWindow(true);
   } else {
+    followPhotoFit = false;
     pFill = true;
     tgtScale = fill > fit * 1.02 ? fill : fit * 1.5;
     tgtPanX = 0;
@@ -2949,6 +2961,7 @@ function togglePhotoFillWindow() {
 function setPhotoZoomPct(pct) {
   if (!PH.active || !photoImg.naturalWidth) return;
   const dpr = window.devicePixelRatio || 1;
+  followPhotoFit = false;
   pFill = false;
   tgtScale = (pct / 100) / dpr;
   tgtPanX = 0;
@@ -3007,6 +3020,7 @@ function photoZoomBy(factor, clientX, clientY) {
   const minSc = Math.min(0.1 / dpr, fit * 0.4);
   const maxSc = 16 / dpr;
   const nextSc = Math.max(minSc, Math.min(maxSc, oldSc * factor));
+  followPhotoFit = false;
   pFill = false;
   let nx = tgtPanX, ny = tgtPanY;
   const ratio = nextSc / oldSc;
@@ -3063,7 +3077,7 @@ window.addEventListener('mousemove', e => {
   if (pPanning) {
     pPanX = tgtPanX = e.clientX - pPanStartX;
     pPanY = tgtPanY = e.clientY - pPanStartY;
-    applyPhotoTransform();
+    if (!panRaf) panRaf = requestAnimationFrame(() => { panRaf = 0; applyPhotoTransform(); });
   }
 });
 window.addEventListener('mouseup', () => {
@@ -3074,6 +3088,11 @@ photoView.addEventListener('dblclick', e => {
   togglePhotoFillWindow();
 });
 window.addEventListener('resize', () => {
+  if (!PH.active || photoResizeRaf) return;
+  photoResizeRaf = requestAnimationFrame(resizePhotoViewport);
+});
+function resizePhotoViewport() {
+  photoResizeRaf = 0;
   if (!PH.active) return;
   if (photoEditOpen) {
     $('editCanvasWrap').classList.add('noAnim');
@@ -3084,12 +3103,12 @@ window.addEventListener('resize', () => {
     pScale = tgtScale = getPhotoFillScale();
     pPanX = tgtPanX = 0; pPanY = tgtPanY = 0;
     applyPhotoTransform();
-  } else if (tgtScale <= getPhotoFitScale() * 1.06) {
+  } else if (followPhotoFit) {
     photoFitWindow(false);
   } else {
     applyPhotoTransform();
   }
-});
+}
 
 function toggleFilmstrip() {
   S.filmstripOpen = !S.filmstripOpen;
@@ -3233,6 +3252,7 @@ function prefetchNeighborPhotos() {
   const want = new Set();
   for (const off of [1, -1]) {
     const idx = (PH.index + off + list.length) % list.length;
+    if (list[idx]?.previewOnly) continue;
     const thumb = list[idx]?.thumbUrl;
     if (!thumb) continue;
     const url = thumb.replace('/thumb?', '/img?');
@@ -3251,7 +3271,17 @@ function prefetchNeighborPhotos() {
   }
 }
 
+function showPreviewNote(message = '', error = false) {
+  const note = $('previewNote');
+  note.hidden = !message;
+  note.textContent = message;
+  note.classList.toggle('error', error);
+  document.body.classList.toggle('previewError', error);
+}
+
 function handlePhotoPayload(m) {
+  showPreviewNote();
+  document.body.classList.toggle('previewOnly', !!m.current?.previewOnly);
   if (!m.active) {
     photoLoadSeq++;
     openingPhoto = false;
@@ -3282,6 +3312,28 @@ function handlePhotoPayload(m) {
   // Double-buffered offscreen pre-decode: keeps current photo/video visible until incoming photo is 100% decoded -> ZERO black flash!
   const seq = ++photoLoadSeq;
   const nextUrl = m.current.imgUrl;
+  if (!samePath) { closePhotoEdit(); closeResizeModal(); }
+  if (m.current.previewOnly) {
+    document.body.classList.remove('booting');
+    document.body.classList.add('photoMode');
+    photoView.hidden = false;
+    showPreviewNote(m.current.format + (S.lang === 'en' ? ' · Loading…' : ' · Загрузка…'));
+  }
+  const failPhoto = () => {
+    if (seq !== photoLoadSeq || !PH.active) return;
+    openingPhoto = false;
+    clearTimeout(openingFallbackTimer);
+    stopPhotoAnim();
+    document.body.classList.remove('booting');
+    document.body.classList.add('photoMode', 'previewOnly');
+    photoView.hidden = false;
+    photoImg.removeAttribute('src');
+    const hint = m.current.format === 'PSD'
+      ? (S.lang === 'en' ? 'Save the PSD with Maximize Compatibility enabled.' : 'Сохрани PSD с включённой максимальной совместимостью.')
+      : (S.lang === 'en' ? 'Preview unavailable' : 'Предпросмотр недоступен');
+    showPreviewNote(hint, true);
+    send('photoReady');
+  };
   const commitPhoto = () => {
     if (seq !== photoLoadSeq || !PH.active) return;
     if (!samePath) {
@@ -3303,15 +3355,31 @@ function handlePhotoPayload(m) {
       photoView.hidden = false;
       $('homeView').hidden = true;
       photoFitWindow(false);
+      if (m.current.previewOnly) {
+        const label = PH.current.thumbnail ? (S.lang === 'en' ? 'Thumbnail' : 'Миниатюра') :
+          (S.lang === 'en' ? 'Preview' : 'Просмотр');
+        showPreviewNote(m.current.format + ' · ' + label);
+        if (!PH.current.width) { PH.current.width = photoImg.naturalWidth; PH.current.height = photoImg.naturalHeight; }
+      }
       if (infoOpen) { renderInfoPanel(); computePhotoHistogram(); }
       if (photoEditOpen) { buildEditSrcCanvas(); renderEditPreview(true); }
       send('photoReady');
       prefetchNeighborPhotos();
     };
-    if (photoImg.src === nextUrl && photoImg.complete && photoImg.naturalWidth > 0) {
+    if (m.current.previewOnly && pre.naturalWidth > 0) {
+      // Reuse the decoded element. A separate src assignment can decode the PSD twice.
+      pre.onload = pre.onerror = null;
+      pre.id = 'photoImg';
+      pre.alt = '';
+      pre.draggable = false;
+      photoImg.replaceWith(pre);
+      photoImg = pre;
+      finalize();
+    } else if (photoImg.src === nextUrl && photoImg.complete && photoImg.naturalWidth > 0) {
       finalize();
     } else {
       photoImg.onload = finalize;
+      photoImg.onerror = failPhoto;
       photoImg.src = nextUrl;
       if (photoImg.complete && photoImg.naturalWidth > 0) finalize();
     }
@@ -3326,10 +3394,10 @@ function handlePhotoPayload(m) {
   if (pre.complete && pre.naturalWidth > 0) {
     commitPhoto();
   } else if (pre.decode) {
-    pre.decode().then(commitPhoto, commitPhoto);
+    pre.decode().then(commitPhoto, () => pre.naturalWidth ? commitPhoto() : failPhoto());
   } else {
     pre.onload = commitPhoto;
-    pre.onerror = commitPhoto;
+    pre.onerror = failPhoto;
   }
 }
 
@@ -3451,6 +3519,7 @@ function tickEditAnim(ts) {
 }
 
 function openPhotoEdit() {
+  if (PH.current?.previewOnly || document.body.classList.contains('previewError')) return;
   if (!PH.active || !photoImg.naturalWidth) return;
   if (activeDrawer) closeDrawer();
   if (infoOpen) closeInfo();
@@ -3685,6 +3754,7 @@ function savePhotoEdit(overwrite) {
 
 /* ===== Resize Image Modal & Print ===== */
 function openResizeModal() {
+  if (PH.current?.previewOnly || document.body.classList.contains('previewError')) return;
   if (!PH.active || !photoImg.naturalWidth) return;
   if (photoEditOpen) closePhotoEdit();
   rzOrigW = photoImg.naturalWidth;
@@ -3813,6 +3883,9 @@ window.chrome?.webview?.addEventListener('message', e => {
       if ($('pFsIcon')) $('pFsIcon').innerHTML = fsSvg;
       wakeUi();
       break;
+    case 'previewThumbnail':
+      if (PH.current?.path === m.path) PH.current.thumbnail = true;
+      break;
     case 'photo':
       handlePhotoPayload(m);
       break;
@@ -3821,6 +3894,7 @@ window.chrome?.webview?.addEventListener('message', e => {
       if (m.action === 'toggleEdit') togglePhotoEdit();
       else if (m.action === 'toggleFilmstrip') toggleFilmstrip();
       else if (m.action === 'fit') photoFitWindow(true);
+      else if (m.action === 'actual') setPhotoZoomPct(100);
       else if (m.action === 'zoom') photoZoomBy(m.factor || 1.25);
       else if (m.action === 'print') printCurrentPhoto();
       else if (m.action === 'saveEdit' && photoEditOpen) savePhotoEdit(true);
