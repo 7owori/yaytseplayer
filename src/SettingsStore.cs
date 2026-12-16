@@ -33,8 +33,14 @@ namespace YaytsePlayer
         public double quickLookZoom { get; set; }
         public bool filmstripOpen { get; set; }
         public string lastSeenVersion { get; set; }
+        public bool autoHideControls { get; set; }
+        public bool repeatVideo { get; set; }
         public string loopMode { get; set; }
         public string screenshotDir { get; set; }
+        public string screenshotFormat { get; set; }
+        public int screenshotPngCompression { get; set; }
+        public int screenshotJpegQuality { get; set; }
+        public Dictionary<string, int> hotkeys { get; set; }
         public List<RecentItem> recent { get; set; }
         public Dictionary<string, double> positions { get; set; }
 
@@ -55,8 +61,14 @@ namespace YaytsePlayer
             quickLookZoom = 0.0;
             filmstripOpen = false;
             lastSeenVersion = "";
+            autoHideControls = true;
+            repeatVideo = true;
             loopMode = "off";
             screenshotDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "YaytsePlayer");
+            screenshotFormat = "png";
+            screenshotPngCompression = 7;
+            screenshotJpegQuality = 90;
+            hotkeys = new Dictionary<string, int>();
             recent = new List<RecentItem>();
             positions = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         }
@@ -103,6 +115,10 @@ namespace YaytsePlayer
                         if (s.theme != "light" && s.theme != "dark") s.theme = "dark";
                         if (s.lang != "en" && s.lang != "ru") s.lang = "ru";
                         if (s.speedStep <= 0.01 || s.speedStep > 1.0) s.speedStep = 0.1;
+                        if (s.hotkeys == null) s.hotkeys = new Dictionary<string, int>();
+                        if (s.screenshotFormat != "jpg") s.screenshotFormat = "png";
+                        s.screenshotPngCompression = Math.Max(0, Math.Min(9, s.screenshotPngCompression));
+                        s.screenshotJpegQuality = Math.Max(1, Math.Min(100, s.screenshotJpegQuality));
                         if (s.volume < 0 || s.volume > 150) s.volume = 100;
                         if (s.loopMode != "off" && s.loopMode != "one" && s.loopMode != "all") s.loopMode = "off";
                         if (string.IsNullOrWhiteSpace(s.screenshotDir))

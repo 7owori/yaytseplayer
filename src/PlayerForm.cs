@@ -73,6 +73,11 @@ namespace YaytsePlayer
         private const int DWMWCP_ROUND = 2;
         private const int WM_KEYDOWN = 0x0100;
         private const int WM_SYSKEYDOWN = 0x0104;
+        private const int WM_SIZE = 0x0005, WM_SHOWWINDOW = 0x0018;
+        private const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020;
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hwnd);
+        private bool _changingFullscreen;
         private const int WM_WINDOWPOSCHANGED = 0x0047;
         private const int WM_ERASEBKGND = 0x0014;
         private const int WM_ENTERSIZEMOVE = 0x0231;
@@ -335,9 +340,13 @@ namespace YaytsePlayer
                 return;
             }
 
+            bool minimizing = m.Msg == WM_SYSCOMMAND && ((int)m.WParam & 0xFFF0) == SC_MINIMIZE;
+            if ((minimizing || (m.Msg == WM_SIZE && m.WParam == (IntPtr)1)) && _overlay != null && !_overlay.IsDisposed)
+                _overlay.Hide();
+
             base.WndProc(ref m);
 
-            if (m.Msg == WM_WINDOWPOSCHANGED)
+            if (m.Msg == WM_WINDOWPOSCHANGED || m.Msg == WM_SIZE || m.Msg == WM_SHOWWINDOW || minimizing)
             {
                 SyncOverlayBounds(false);
             }
@@ -350,8 +359,8 @@ namespace YaytsePlayer
 
         private void SyncOverlayBounds(bool forceSize)
         {
-            if (_closing || _overlay == null || _overlay.IsDisposed || !IsHandleCreated) return;
-            if (WindowState == FormWindowState.Minimized || !Visible)
+            if (_closing || _changingFullscreen || _overlay == null || _overlay.IsDisposed || !IsHandleCreated) return;
+            if (IsIconic(Handle) || WindowState == FormWindowState.Minimized || !Visible)
             {
                 if (_overlay.Visible) _overlay.Visible = false;
                 return;
@@ -396,7 +405,11 @@ namespace YaytsePlayer
                 _overlayHiddenForResize = false;
 
             if (!_overlay.Visible && !_overlayHiddenForResize)
+            {
+                _overlay.Bounds = target;
                 _overlay.Show(this);
+                forceSize = true;
+            }
 
             if (target == _lastOverlayRect && !forceSize) return;
             bool sameSize = target.Width == _lastOverlayRect.Width && target.Height == _lastOverlayRect.Height;
@@ -794,17 +807,38 @@ namespace YaytsePlayer
             if (!isOurs) return false;
             if (_inputFocused) return false;
 
-            Keys key = (Keys)(int)m.WParam & Keys.KeyCode;
-            Keys mods = ModifierKeys;
-            bool ctrl = (mods & Keys.Control) != 0;
-            bool shift = (mods & Keys.Shift) != 0;
-            bool alt = (mods & Keys.Alt) != 0;
+            return HandlePlayerKey(((Keys)(int)m.WParam & Keys.KeyCode) | ModifierKeys);
+        }
+
+        // Both WinForms and the focused WebView use the same physical key bindings.
+        private bool HandlePlayerKey(Keys chord)
+        {
+            if (_inputFocused || _closing || !_mpvReady) return false;
+            string mode = _isPhotoMode ? "photo_" : "video_";
+            bool replaced = _settings.hotkeys.ContainsKey(mode + (int)chord);
+            foreach (var binding in _settings.hotkeys)
+            {
+                int original;
+                if (binding.Value == (int)chord && binding.Key.StartsWith(mode, StringComparison.Ordinal)
+                    && int.TryParse(binding.Key.Substring(mode.Length), out original))
+                {
+                    chord = (Keys)original;
+                    replaced = false;
+                    break;
+                }
+            }
+            if (replaced) return true;
+            Keys key = chord & Keys.KeyCode;
+            bool ctrl = (chord & Keys.Control) != 0;
+            bool shift = (chord & Keys.Shift) != 0;
+            bool alt = (chord & Keys.Alt) != 0;
 
             if (alt && key == Keys.Enter)
             {
                 ToggleFullscreen();
                 return true;
             }
+            if (alt) return false;
 
             if (ctrl)
             {
@@ -910,6 +944,9 @@ namespace YaytsePlayer
                     if (shift) { ApplySpeed(2.0); return true; }
                     SeekPercent(0.4);
                     return !_mpv.IsIdle;
+                case Keys.D5: case Keys.D6: case Keys.D7: case Keys.D8: case Keys.D9:
+                    if (!_mpv.IsIdle) SeekPercent(((int)key - (int)Keys.D0) / 10.0);
+                    return true;
                 case Keys.D0:
                     if (Math.Abs(_mpv.CurrentZoom) > 0.01) { _mpv.ResetZoom(true); return true; }
                     if (!_mpv.IsIdle) { _mpv.SeekAbsolute(0); return true; }
@@ -1449,14 +1486,32 @@ namespace YaytsePlayer
         private void PlayRelative(int delta)
         {
             if (_playlist.Count == 0) return;
-            int next = _playlistIndex + delta;
-            if (next < 0) next = _settings.loopMode == "all" ? _playlist.Count - 1 : 0;
-            if (next >= _playlist.Count)
+            if (_playlist.Count == 1)
             {
-                if (_settings.loopMode == "all") next = 0;
-                else return;
+                // A manual step should not turn a single opened file into an autoplay queue.
+                try
+                {
+                    var current = _playlist[0];
+                    var path = Path.GetFullPath(current.path);
+                    var siblings = Directory.EnumerateFiles(Path.GetDirectoryName(path))
+                        .Where(p => current.isAudio ? IsAudioOnlyExt(p) : VideoExts.Contains(Path.GetExtension(p)))
+                        .OrderBy(p => p, NaturalStringComparer.Instance).ToList();
+                    int index = siblings.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+                    if (index >= 0 && siblings.Count > 1)
+                    {
+                        OpenPaths(new[] { siblings[(index + delta + siblings.Count) % siblings.Count] }, true);
+                        return;
+                    }
+                    SendToast(_settings.lang == "en" ? "No other files in this folder" : "В папке нет других файлов этого типа");
+                }
+                catch (Exception ex)
+                {
+                    Program.LogError("PlayRelative", ex);
+                    SendToast(_settings.lang == "en" ? "Cannot read folder" : "Не удалось прочитать папку");
+                }
+                return;
             }
-            PlayPlaylistIndex(next);
+            PlayPlaylistIndex((_playlistIndex + delta + _playlist.Count) % _playlist.Count);
         }
 
         private IWin32Window DialogOwner()
@@ -1535,25 +1590,37 @@ namespace YaytsePlayer
 
         private void ToggleFullscreen()
         {
-            if (!_isFullscreen)
+            if (_changingFullscreen || WindowState == FormWindowState.Minimized) return;
+            var screen = Screen.FromControl(this).Bounds;
+            _changingFullscreen = true;
+            SuspendLayout();
+            try
             {
-                _prevBorder = FormBorderStyle;
-                _prevWindowState = WindowState;
-                _prevBounds = Bounds;
-
-                FormBorderStyle = FormBorderStyle.None;
-                WindowState = FormWindowState.Normal;
-                Bounds = Screen.FromControl(this).Bounds;
-                _isFullscreen = true;
+                if (!_isFullscreen)
+                {
+                    _prevBorder = FormBorderStyle;
+                    _prevWindowState = WindowState;
+                    _prevBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                    _isFullscreen = true;
+                    WindowState = FormWindowState.Normal;
+                    FormBorderStyle = FormBorderStyle.None;
+                    Bounds = screen;
+                }
+                else
+                {
+                    _isFullscreen = false;
+                    FormBorderStyle = _prevBorder;
+                    Bounds = _prevBounds;
+                    WindowState = _prevWindowState;
+                }
             }
-            else
+            finally
             {
-                _isFullscreen = false;
-                FormBorderStyle = _prevBorder;
-                Bounds = _prevBounds;
-                WindowState = _prevWindowState;
+                ResumeLayout(true);
+                _changingFullscreen = false;
             }
-            SyncOverlayBounds();
+            SyncOverlayBounds(true);
+            BeginInvoke((Action)delegate { SyncOverlayBounds(true); });
             PostJson(new { type = "fullscreen", fullscreen = _isFullscreen });
         }
 
@@ -1569,7 +1636,12 @@ namespace YaytsePlayer
 
         private void TakeScreenshotAndNotify()
         {
-            var file = _mpv.TakeScreenshot();
+            var file = _mpv.TakeScreenshot(_settings);
+            if (file == null)
+            {
+                SendToast(_settings.lang == "en" ? "Could not save screenshot" : "Не удалось сохранить снимок");
+                return;
+            }
             PostJson(new
             {
                 type = "toast",
@@ -1602,7 +1674,8 @@ namespace YaytsePlayer
             if (IsDisposed || reason != 0) return;
             BeginInvoke((Action)delegate
             {
-                if (_settings.loopMode == "one")
+                bool singleVideo = _playlist.Count == 1 && !_playlist[0].isAudio;
+                if (singleVideo ? _settings.repeatVideo : _settings.loopMode == "one")
                 {
                     _mpv.SeekAbsolute(0);
                     _mpv.SetPaused(false);
@@ -1610,7 +1683,7 @@ namespace YaytsePlayer
                 }
                 if (_playlistIndex >= 0 && _playlistIndex + 1 < _playlist.Count)
                     PlayPlaylistIndex(_playlistIndex + 1);
-                else if (_settings.loopMode == "all" && _playlist.Count > 0)
+                else if (!singleVideo && _settings.loopMode == "all" && _playlist.Count > 0)
                     PlayPlaylistIndex(0);
             });
         }
@@ -1679,9 +1752,49 @@ namespace YaytsePlayer
             finally { try { File.Delete(partial); } catch { } }
         }
 
+        private static string FindTube()
+        {
+            var roots = new[] {
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetEnvironmentVariable("LOCALAPPDATA"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "Local")
+            };
+            foreach (var root in roots)
+            {
+                if (string.IsNullOrEmpty(root) || !Path.IsPathRooted(root)) continue;
+                string exe = Path.Combine(root, "Programs", "Yaytsatube", "Yaytsatube.exe");
+                if (File.Exists(exe)) return exe;
+            }
+            return null;
+        }
+
+        private void PushTubeStatus()
+        {
+            if (!_tubeDownloading)
+                PostJson(new { type = "tubeDownload", state = FindTube() != null ? "installed" :
+                    File.Exists(_tubeFile) ? "done" : "idle" });
+        }
+
+        private void OpenTube()
+        {
+            var exe = FindTube();
+            if (exe == null) { PushTubeStatus(); return; }
+            try
+            {
+                Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Program.LogError("OpenTube", ex);
+                SendToast(_settings.lang == "en" ? "Could not open Yaytsatube" : "Не удалось открыть Яйцатюб");
+                PushTubeStatus();
+            }
+        }
+
         private async void DownloadTube()
         {
             if (_tubeDownloading || _closing) return;
+            if (FindTube() != null) { PushTubeStatus(); return; }
             _tubeDownloading = true;
             _tubeFile = null;
             try
@@ -1744,6 +1857,16 @@ namespace YaytsePlayer
                 {
                     case "ready":
                         PushInitPayload();
+                        break;
+                    case "tubeStatus":
+                        PushTubeStatus();
+                        break;
+                    case "openTube":
+                        OpenTube();
+                        break;
+                    case "playerKey":
+                        var chord = (Keys)ToInt(msg, "chord");
+                        BeginInvoke((Action)delegate { HandlePlayerKey(chord); });
                         break;
                     case "inputFocus":
                         _inputFocused = ToBool(msg, "focused");
@@ -1955,6 +2078,25 @@ namespace YaytsePlayer
         {
             switch (key)
             {
+                case "autoHideControls":
+                    _settings.autoHideControls = Convert.ToBoolean(val);
+                    break;
+                case "repeatVideo":
+                    _settings.repeatVideo = Convert.ToBoolean(val);
+                    break;
+                case "hotkeys":
+                    var bindings = _json.ConvertToType<Dictionary<string, int>>(val);
+                    if (bindings != null) _settings.hotkeys = bindings;
+                    break;
+                case "screenshotFormat":
+                    _settings.screenshotFormat = Convert.ToString(val) == "jpg" ? "jpg" : "png";
+                    break;
+                case "screenshotPngCompression":
+                    _settings.screenshotPngCompression = Math.Max(0, Math.Min(9, Convert.ToInt32(val)));
+                    break;
+                case "screenshotJpegQuality":
+                    _settings.screenshotJpegQuality = Math.Max(1, Math.Min(100, Convert.ToInt32(val)));
+                    break;
                 case "theme":
                     var t = Convert.ToString(val) == "light" ? "light" : "dark";
                     _settings.theme = t;
@@ -2001,7 +2143,8 @@ namespace YaytsePlayer
                     break;
             }
             SettingsStore.Save(_settings);
-            if (key == "theme" || key == "lang" || key == "pitchCorrection" || key == "hwdec")
+            if (key == "theme" || key == "lang" || key == "pitchCorrection" || key == "hwdec"
+                || key == "autoHideControls" || key == "repeatVideo")
                 QuickLookControl.NotifySettingsChanged();
             PushSettings();
         }
@@ -2142,6 +2285,7 @@ namespace YaytsePlayer
                 openingPhoto = _isPhotoMode,
                 openingMedia = !_isPhotoMode && (_playlist.Count > 0 || (_mpvReady && !_mpv.IsIdle))
             });
+            PushTubeStatus();
             if (_isPhotoMode) PushPhotoState(true);
         }
 
