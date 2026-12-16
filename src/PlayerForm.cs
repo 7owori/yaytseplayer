@@ -34,6 +34,16 @@ namespace YaytsePlayer
         [DllImport("dwmapi.dll")]
         private static extern int DwmExtendFrameIntoClientArea(IntPtr hWnd, ref MARGINS pMarInset);
 
+        private const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        internal static void SetTransitionsDisabled(IntPtr handle, bool disabled)
+        {
+            int value = disabled ? 1 : 0;
+            DwmSetWindowAttribute(handle, DWMWA_TRANSITIONS_FORCEDISABLED, ref value, sizeof(int));
+        }
+
         public OverlayForm()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -60,6 +70,7 @@ namespace YaytsePlayer
             {
                 var m = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
                 DwmExtendFrameIntoClientArea(Handle, ref m);
+                SetTransitionsDisabled(Handle, true);
             }
             catch { }
         }
@@ -84,6 +95,7 @@ namespace YaytsePlayer
         private const int WM_EXITSIZEMOVE = 0x0232;
         private const int WM_NCACTIVATE = 0x0086;
         private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOCOPYBITS = 0x0100;
         private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
 
@@ -417,8 +429,20 @@ namespace YaytsePlayer
 
             if (_overlay.IsHandleCreated)
             {
-                uint flags = SWP_NOZORDER | SWP_NOACTIVATE | (sameSize && !forceSize ? SWP_NOSIZE : 0);
-                SetWindowPos(_overlay.Handle, IntPtr.Zero, target.X, target.Y, target.Width, target.Height, flags);
+                uint flags = SWP_NOZORDER | SWP_NOACTIVATE | (sameSize ? SWP_NOSIZE : SWP_NOCOPYBITS);
+                // Resize the child surface first so moving to the monitor origin cannot
+                // present the old window-sized WebView in the top left corner.
+                if (!sameSize && forceSize && _webView != null && !_webView.IsDisposed)
+                {
+                    _overlay.SuspendLayout();
+                    try
+                    {
+                        _webView.Size = target.Size;
+                        SetWindowPos(_overlay.Handle, IntPtr.Zero, target.X, target.Y, target.Width, target.Height, flags);
+                    }
+                    finally { _overlay.ResumeLayout(true); }
+                }
+                else SetWindowPos(_overlay.Handle, IntPtr.Zero, target.X, target.Y, target.Width, target.Height, flags);
             }
             else
             {
@@ -888,6 +912,7 @@ namespace YaytsePlayer
 
             switch (key)
             {
+                case Keys.L: PostJson(new { type = "toggleMediaStrip" }); return true;
                 case Keys.Z: AdjustSpeed(-_settings.speedStep); return true;
                 case Keys.C: AdjustSpeed(_settings.speedStep); return true;
                 case Keys.X: ApplySpeed(1.0); return true;
@@ -1483,6 +1508,45 @@ namespace YaytsePlayer
             QueueUiPush();
         }
 
+        private static bool SameMediaType(string path, bool audio)
+        {
+            return audio ? IsAudioOnlyExt(path) : VideoExts.Contains(Path.GetExtension(path));
+        }
+
+        private static List<string> MediaSiblings(string path, bool audio)
+        {
+            return Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(path)))
+                .Where(p => SameMediaType(p, audio))
+                .OrderBy(p => p, NaturalStringComparer.Instance).ToList();
+        }
+
+        private async void SendMediaStrip(int request)
+        {
+            if (_playlistIndex < 0 || _playlistIndex >= _playlist.Count || _isPhotoMode) return;
+            var current = _playlist[_playlistIndex];
+            bool audio = current.isAudio;
+            var items = _playlist.Select((entry, index) => new { entry.path, index })
+                .Where(item => SameMediaType(item.path, audio)).ToList();
+            int active = items.FindIndex(item => item.index == _playlistIndex);
+            if (_playlist.Count == 1 && active >= 0)
+            {
+                try
+                {
+                    var path = Path.GetFullPath(current.path);
+                    var files = await Task.Run(() => MediaSiblings(path, audio));
+                    if (_closing || IsDisposed || _isPhotoMode || _playlist.Count != 1 || _playlist[0] != current) return;
+                    int position = files.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+                    if (position >= 0)
+                    {
+                        items = files.Select(p => new { path = p, index = -1 }).ToList();
+                        active = position;
+                    }
+                }
+                catch (Exception ex) { Program.LogError("MediaStrip", ex); }
+            }
+            PostJson(new { type = "mediaStrip", request, items, active, audio });
+        }
+
         private void PlayRelative(int delta)
         {
             if (_playlist.Count == 0) return;
@@ -1493,9 +1557,7 @@ namespace YaytsePlayer
                 {
                     var current = _playlist[0];
                     var path = Path.GetFullPath(current.path);
-                    var siblings = Directory.EnumerateFiles(Path.GetDirectoryName(path))
-                        .Where(p => current.isAudio ? IsAudioOnlyExt(p) : VideoExts.Contains(Path.GetExtension(p)))
-                        .OrderBy(p => p, NaturalStringComparer.Instance).ToList();
+                    var siblings = MediaSiblings(path, current.isAudio);
                     int index = siblings.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
                     if (index >= 0 && siblings.Count > 1)
                     {
@@ -1593,6 +1655,10 @@ namespace YaytsePlayer
             if (_changingFullscreen || WindowState == FormWindowState.Minimized) return;
             var screen = Screen.FromControl(this).Bounds;
             _changingFullscreen = true;
+            _resizeOverlayTimer.Stop();
+            // The owned DirectComposition window draws the entire photo. Do not animate
+            // the old client area independently while switching to the new frame.
+            OverlayForm.SetTransitionsDisabled(Handle, true);
             SuspendLayout();
             try
             {
@@ -1618,9 +1684,9 @@ namespace YaytsePlayer
             {
                 ResumeLayout(true);
                 _changingFullscreen = false;
+                SyncOverlayBounds(true);
+                OverlayForm.SetTransitionsDisabled(Handle, false);
             }
-            SyncOverlayBounds(true);
-            BeginInvoke((Action)delegate { SyncOverlayBounds(true); });
             PostJson(new { type = "fullscreen", fullscreen = _isFullscreen });
         }
 
@@ -1983,6 +2049,9 @@ namespace YaytsePlayer
                     case "toggleAlwaysOnTop":
                         ToggleAlwaysOnTop();
                         break;
+                    case "mediaStrip":
+                        SendMediaStrip(ToInt(msg, "request"));
+                        break;
                     case "playIndex":
                         PlayPlaylistIndex(ToInt(msg, "index"));
                         break;
@@ -2080,6 +2149,9 @@ namespace YaytsePlayer
             {
                 case "autoHideControls":
                     _settings.autoHideControls = Convert.ToBoolean(val);
+                    break;
+                case "hideVolumeSlider":
+                    _settings.hideVolumeSlider = Convert.ToBoolean(val);
                     break;
                 case "repeatVideo":
                     _settings.repeatVideo = Convert.ToBoolean(val);
