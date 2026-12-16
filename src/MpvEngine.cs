@@ -28,7 +28,9 @@ namespace YaytsePlayer
         public double panX { get; set; }
         public double panY { get; set; }
         public bool hasVideo { get; set; }
+        public bool hasVideoTrack { get; set; }
         public bool hasAudio { get; set; }
+        public bool fileLoaded { get; set; }
         public bool subVisible { get; set; }
         public string path { get; set; }
         public string title { get; set; }
@@ -213,7 +215,9 @@ namespace YaytsePlayer
         private long _cFileSize = 0;
         private string _cPixelFormat = "";
         private bool _cHasVideo = false;
+        private bool _cHasVideoTrack = false;
         private bool _cHasAudio = false;
+        private volatile bool _fileLoadedForCurrent = false;
         private bool _cSubVisible = true;
         private string _cTrackListJson = "[]";
         private string _cChapterListJson = "[]";
@@ -541,6 +545,7 @@ namespace YaytsePlayer
             IsIdle = false;
             // Stop marks the cache paused even when mpv's pause property stays false.
             IsPaused = false;
+            _fileLoadedForCurrent = false;
             _pendingStartSeconds = startSeconds > 3 ? startSeconds : 0;
             _eofFiredForCurrent = false;
             _metaDirty = true;
@@ -557,7 +562,9 @@ namespace YaytsePlayer
             Duration = 0;
             IsIdle = true;
             IsPaused = true;
+            _fileLoadedForCurrent = false;
             _cHasVideo = false;
+            _cHasVideoTrack = false;
             _cHasAudio = false;
             _metaDirty = true;
             ResetTransform(false);
@@ -565,20 +572,24 @@ namespace YaytsePlayer
 
         public void TogglePause()
         {
-            if (IsIdle) return;
+            if (IsIdle && string.IsNullOrEmpty(CurrentPath)) return;
             var eof = GetProperty("eof-reached");
             if (eof == "yes")
             {
+                _eofFiredForCurrent = false;
                 SeekAbsolute(0);
-                SetProperty("pause", "no");
+                SetPaused(false);
                 return;
             }
-            Command("cycle", "pause");
+            bool currentlyPaused = GetProperty("pause") == "yes";
+            SetPaused(!currentlyPaused);
         }
 
         public void SetPaused(bool paused)
         {
+            IsPaused = paused;
             SetProperty("pause", paused ? "yes" : "no");
+            RaiseStateChanged();
         }
 
         public void SeekAbsolute(double seconds)
@@ -933,6 +944,7 @@ namespace YaytsePlayer
             if (_ctx == IntPtr.Zero || IsIdle)
             {
                 _cHasVideo = false;
+                _cHasVideoTrack = false;
                 _cHasAudio = false;
                 _cVideoW = 0;
                 _cVideoH = 0;
@@ -983,7 +995,8 @@ namespace YaytsePlayer
             _cFps = fps;
             _cSampleRate = sr;
             _cChannels = ch;
-            _cHasVideo = !IsIdle && vw > 0 && vh > 0 && vid != "no" && !string.IsNullOrEmpty(vid);
+            _cHasVideoTrack = !IsIdle && vid != "no" && !string.IsNullOrEmpty(vid);
+            _cHasVideo = _cHasVideoTrack && vw > 0 && vh > 0;
             _cHasAudio = !IsIdle && aid != "no" && !string.IsNullOrEmpty(aid);
             _metaDirty = false;
         }
@@ -1298,7 +1311,9 @@ namespace YaytsePlayer
                 sampleRate = _cSampleRate,
                 channels = _cChannels,
                 hasVideo = _cHasVideo && !IsIdle,
-                hasAudio = _cHasAudio && !IsIdle
+                hasVideoTrack = _cHasVideoTrack && !IsIdle,
+                hasAudio = _cHasAudio && !IsIdle,
+                fileLoaded = _fileLoadedForCurrent && !IsIdle
             };
         }
 
@@ -1341,6 +1356,7 @@ namespace YaytsePlayer
                             _pendingStartSeconds = 0;
                         }
                         RefreshMetadataCache();
+                        _fileLoadedForCurrent = true;
                         RaiseFileLoaded();
                         RaiseStateChanged();
                         break;

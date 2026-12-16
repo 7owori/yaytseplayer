@@ -179,6 +179,8 @@ namespace YaytsePlayer
         private bool _uiUpdateQueued = false;
         private bool _pendingStopMpvOnPhotoReady = false;
         private bool _pendingExitPhotoOnPlayback = false;
+        private Keys _lastKeyChord = Keys.None;
+        private int _lastKeyTick = 0;
 
         public PlayerForm(string[] args)
         {
@@ -838,6 +840,12 @@ namespace YaytsePlayer
         private bool HandlePlayerKey(Keys chord)
         {
             if (_inputFocused || _closing || !_mpvReady) return false;
+            int nowTick = Environment.TickCount;
+            // Deduplicate identical chord firing from both WinForms PreFilterMessage and WebView2 keydown!
+            if (chord == _lastKeyChord && unchecked(nowTick - _lastKeyTick) < 55)
+                return true;
+            _lastKeyChord = chord;
+            _lastKeyTick = nowTick;
             string mode = _isPhotoMode ? "photo_" : "video_";
             bool replaced = _settings.hotkeys.ContainsKey(mode + (int)chord);
             foreach (var binding in _settings.hotkeys)
@@ -937,8 +945,8 @@ namespace YaytsePlayer
                         else _mpv.SeekRelative(15);
                     }
                     return true;
-                case Keys.Up: _mpv.SetVolume(_mpv.CurrentVolume + 5, true); return true;
-                case Keys.Down: _mpv.SetVolume(_mpv.CurrentVolume - 5, true); return true;
+                case Keys.Up: AdjustVolumeDelta(5); return true;
+                case Keys.Down: AdjustVolumeDelta(-5); return true;
                 case Keys.M: _mpv.ToggleMute(); return true;
                 case Keys.F:
                 case Keys.F11: ToggleFullscreen(); return true;
@@ -978,6 +986,16 @@ namespace YaytsePlayer
                     return false;
             }
             return false;
+        }
+
+        private void AdjustVolumeDelta(double delta)
+        {
+            double curV = _mpv.CurrentVolume;
+            double nextV = curV + delta;
+            if ((curV < 100 && nextV > 100) || (curV > 100 && nextV < 100))
+                nextV = 100;
+            _mpv.SetVolume(nextV, true);
+            _settings.volume = _mpv.CurrentVolume;
         }
 
         private void SeekPercent(double pct)
@@ -1970,6 +1988,9 @@ namespace YaytsePlayer
                     case "togglePause":
                         _mpv.TogglePause();
                         break;
+                    case "setPaused":
+                        _mpv.SetPaused(ToBool(msg, "paused"));
+                        break;
                     case "stop":
                         SaveCurrentPosition(true);
                         _mpv.Stop();
@@ -1998,7 +2019,16 @@ namespace YaytsePlayer
                         _settings.volume = _mpv.CurrentVolume;
                         break;
                     case "volDelta":
-                        _mpv.SetVolume(_mpv.CurrentVolume + ToDouble(msg, "delta"), true);
+                        {
+                            double curV = _mpv.CurrentVolume;
+                            double d = ToDouble(msg, "delta");
+                            double nextV = curV + d;
+                            // Magnetic snap to 100% when crossing or approaching 100% with wheel/keys
+                            if ((curV < 100 && nextV > 100) || (curV > 100 && nextV < 100))
+                                nextV = 100;
+                            _mpv.SetVolume(nextV, true);
+                            _settings.volume = _mpv.CurrentVolume;
+                        }
                         break;
                     case "toggleMute":
                         _mpv.ToggleMute();
@@ -2251,8 +2281,14 @@ namespace YaytsePlayer
 
         private void UpdateAudioMode(MpvStateSnapshot snap)
         {
-            bool isAudio = !snap.idle && !snap.hasVideo && snap.hasAudio;
-            bool isVideo = !snap.idle && snap.hasVideo;
+            string ext = Path.GetExtension(snap.path ?? "") ?? "";
+            bool knownVideoFile = VideoExts.Contains(ext);
+            bool knownAudioFile = AudioExts.Contains(ext);
+
+            // Never enter compact audio mode transiently while switching between video files!
+            bool isAudio = !snap.idle && !snap.hasVideo && !snap.hasVideoTrack && !knownVideoFile
+                && (knownAudioFile || (snap.fileLoaded && snap.hasAudio));
+            bool isVideo = !snap.idle && (snap.hasVideo || snap.hasVideoTrack || knownVideoFile);
 
             // Dynamic window/taskbar icon (Fried Egg + Note for Audio, Fried Egg + Play for Video/Home!)
             if (isAudio && _audioIcon != null && Icon != _audioIcon)

@@ -500,30 +500,37 @@ body.uiHidden #controlsWrap{
 }
 #volRail{display:inline-flex;position:relative}
 #volRail::after{
-  content:'';position:absolute;left:calc(66.67% - 2px);top:50%;transform:translateY(-50%);
-  width:1px;height:11px;background:var(--muted);pointer-events:none;z-index:0;
+  content:'';position:absolute;left:calc(66.67% - 2.3px);top:50%;transform:translateY(-50%);
+  width:1px;height:10px;border-radius:99px;background:var(--muted);opacity:.7;
+  pointer-events:none;z-index:0;transition:height .14s ease,width .14s ease,background .14s ease,opacity .14s ease;
+}
+#volPill.at100 #volRail::after{
+  width:1.6px;height:13px;background:var(--title);opacity:1;
 }
 #volSlider::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:var(--trackBg)}
 #volReveal{
   display:grid;grid-template-columns:1fr;
-  transition:grid-template-columns .22s cubic-bezier(.22,1,.36,1),opacity .16s ease;
+  transition:grid-template-columns .38s cubic-bezier(.22,1,.36,1),opacity .28s ease;
 }
 #volReveal>div{min-width:0;overflow:hidden;display:flex}
 #volDrawer{flex:none}
 body.collapseVolume #volPill:not(:hover):not(.dragging):not(:has(:focus-visible)) #volReveal{
   grid-template-columns:0fr;opacity:0;pointer-events:none;
+  transition:grid-template-columns .42s cubic-bezier(.4,0,.2,1) .14s,opacity .32s ease .14s;
 }
 @media (prefers-reduced-motion:reduce){#volReveal{transition:none}}
 #volSlider::-webkit-slider-thumb{
   position:relative;z-index:1;margin-top:-3.5px;
   -webkit-appearance:none;width:11px;height:11px;border-radius:50%;
-  background:var(--monoFill);transition:transform .1s;
+  background:var(--monoFill);transition:transform .12s ease;
 }
 #volSlider:hover::-webkit-slider-thumb{transform:scale(1.18)}
+#volPill.at100 #volSlider::-webkit-slider-thumb{transform:scale(1.16)}
 #volVal{
-  font:500 11px var(--mono);color:var(--muted);min-width:30px;text-align:right;
-  overflow:hidden;transition:max-width .22s ease,min-width .22s ease,opacity .18s ease;
+  font:500 11px var(--mono);color:var(--muted);min-width:30px;text-align:right;cursor:pointer;
+  overflow:hidden;transition:max-width .22s ease,min-width .22s ease,opacity .18s ease,color .14s ease;
 }
+#volPill.at100 #volVal{color:var(--title);font-weight:600}
 
 /* Speed Pill (Compact Monochrome + Click Popover with Custom Input & Presets) */
 .spdStep{
@@ -1080,7 +1087,7 @@ body.booting #bottomScrim{display:none!important}
 
 <!-- Audio-Only Stage (Compact Mini-Player with Note Egg Logo + Real FFT) -->
 <div id="audioView" hidden>
-  <div class="audioDisc" id="audioDisc" onclick="send('togglePause')" title="Пауза / Воспроизведение (Space)">
+  <div class="audioDisc" id="audioDisc" title="Пауза / Воспроизведение (Space)">
     <i class="audioDiscRing" id="audioDiscRing"></i>
     <svg id="audioEggSvg" viewBox="0 0 128 128"><use href="#yaytseAudioLogo"/></svg>
   </div>
@@ -1334,7 +1341,7 @@ body.booting #bottomScrim{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.4 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.5 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1553,7 +1560,7 @@ body.booting #bottomScrim{display:none!important}
         <button class="cbtn" onclick="send('seekRel',{delta:-15})" title="Назад (←)">
           <svg viewBox="0 0 18 18" fill="currentColor"><path d="M9.4 4.8L3.4 9l6 4.2Z"/><path d="M15.2 4.8L9.2 9l6 4.2Z"/></svg>
         </button>
-        <button class="cbtn" id="playBtn" onclick="send('togglePause')" title="Пауза / Воспроизведение (Space)">
+        <button class="cbtn" id="playBtn" onpointerdown="if(event.button===0)event.preventDefault()" onclick="togglePauseInstant()" title="Пауза / Воспроизведение (Space)">
           <svg id="playIcon" viewBox="0 0 20 20" fill="currentColor"><path d="M5.6 3.4L16.4 10L5.6 16.6Z"/></svg>
         </button>
         <button class="cbtn" onclick="send('seekRel',{delta:15})" title="Вперёд (→)">
@@ -1662,7 +1669,7 @@ let S = {
   hideVolumeSlider: false,
   autoHideControls: true, repeatVideo: true, screenshotFormat: 'png', screenshotJpegQuality: 90, screenshotPngCompression: 7, hotkeys: {}
 };
-let appVersion = '1.8.4';
+let appVersion = '1.8.5';
 let U = { state: 'idle', ver: '', currentVer: appVersion, progress: -1, error: '', autoReady: false };
 let tube = { state: 'idle' };
 let updHoldUntil = 0;
@@ -1670,7 +1677,7 @@ let updReadyToasted = '';
 let P = {
   paused: true, idle: true, timePos: 0, duration: 0, speed: 1.0, volume: 100,
   muted: false, rotate: 0, flipH: false, flipV: false, zoom: 0, zoomPct: 100,
-  panX: 0, panY: 0, hasVideo: false, hasAudio: false, path: '', title: '',
+  panX: 0, panY: 0, hasVideo: false, hasVideoTrack: false, hasAudio: false, fileLoaded: false, path: '', title: '',
   fileFormat: '', videoCodec: '', audioCodec: '', pixelFormat: '', fileSize: 0, bitrate: 0,
   videoWidth: 0, videoHeight: 0, fps: 0, sampleRate: 0, channels: 0,
   trackListJson: '[]', chapterListJson: '[]'
@@ -1917,7 +1924,7 @@ $('sideDrawer').addEventListener('mouseleave', () => { hoveringControls = false;
 $('infoDrawer').addEventListener('mouseenter', () => { hoveringControls = true; wakeUi(); });
 $('infoDrawer').addEventListener('mouseleave', () => { hoveringControls = false; wakeUi(); });
 
-/* ===== Video Hit Layer: Click=Pause, DblClick=Fullscreen, Wheel=Zoom, LMB Drag=Pan when Zoomed! ===== */
+/* ===== Video Hit Layer: Instant Click=Pause, DblClick=Fullscreen (restores pause), Wheel=Zoom, LMB Drag=Pan! ===== */
 const hit = $('videoHitLayer');
 let downActive = false;
 let isPanning = false;
@@ -1925,12 +1932,38 @@ let downX = 0, downY = 0;
 let panStartX = 0, panStartY = 0;
 let curPanX = 0, curPanY = 0;
 let panRafPending = false;
-let clickTimer = null;
 let ignoreClick = false;
+let pausedBeforeClick = false;
+let lastClickToggleMs = 0;
+
+function togglePauseInstant() {
+  if (P.idle || PH.active) return;
+  P.paused = !P.paused;
+  renderState();
+  send('togglePause');
+  wakeUi();
+}
+
+// Prevent mouse clicks on bottom-bar buttons from trapping Spacebar focus on the button
+$('controls').addEventListener('pointerdown', e => {
+  const btn = e.target.closest('button');
+  if (btn && e.button === 0) e.preventDefault();
+});
+
+// Click anywhere on Audio stage to toggle pause immediately!
+$('audioView').addEventListener('click', e => {
+  if (P.idle || PH.active || e.target.closest('button')) return;
+  if (activeDrawer || infoOpen || spdBox.classList.contains('open')) {
+    if (activeDrawer) closeDrawer();
+    if (infoOpen) closeInfo();
+    return;
+  }
+  togglePauseInstant();
+});
 
 hit.addEventListener('pointerdown', e => {
   closeCtxMenu();
-  if (P.idle || !P.hasVideo) return;
+  if (P.idle || PH.active) return;
   if (e.button === 1) {
     e.preventDefault();
     send('resetZoom');
@@ -1959,7 +1992,6 @@ hit.addEventListener('pointermove', e => {
   const dy = e.clientY - downY;
   if (!isPanning && Math.hypot(dx, dy) > 4) {
     isPanning = true;
-    clearTimeout(clickTimer);
     hit.classList.add('panning');
   }
   if (isPanning) {
@@ -1990,26 +2022,30 @@ hit.addEventListener('pointerup', e => {
     P.panY = curPanY;
     return;
   }
-  ignoreClick ||= Math.hypot(e.clientX - downX, e.clientY - downY) > 5;
+  const zoomed = (P.zoomPct || 100) > 101;
+  ignoreClick ||= Math.hypot(e.clientX - downX, e.clientY - downY) > (zoomed ? 6 : 14);
 });
 hit.addEventListener('pointercancel', () => {
   downActive = isPanning = false;
   ignoreClick = true;
   hit.classList.remove('panning');
-  clearTimeout(clickTimer);
 });
 hit.addEventListener('click', e => {
-  if (ignoreClick || e.detail > 1 || P.idle || !P.hasVideo || PH.active) return;
-  const path = P.path;
-  clearTimeout(clickTimer);
-  clickTimer = setTimeout(() => {
-    if (!P.idle && P.hasVideo && !PH.active && path === P.path) send('togglePause');
-  }, 230);
+  if (ignoreClick || e.detail > 1 || P.idle || PH.active) return;
+  pausedBeforeClick = !!P.paused;
+  lastClickToggleMs = performance.now();
+  togglePauseInstant();
 });
 
 hit.addEventListener('dblclick', e => {
-  if (P.idle || !P.hasVideo) return;
-  clearTimeout(clickTimer);
+  if (P.idle || PH.active) return;
+  // Undo click #1's instant pause toggle so double-clicking for fullscreen preserves play/pause state!
+  if (performance.now() - lastClickToggleMs < 480) {
+    lastClickToggleMs = 0;
+    P.paused = pausedBeforeClick;
+    renderState();
+    send('setPaused', { paused: pausedBeforeClick });
+  }
   send('toggleFullscreen');
 });
 
@@ -2228,8 +2264,10 @@ function renderState() {
     clearTimeout(openingFallbackTimer);
   }
   const photoActive = typeof PH !== 'undefined' && PH.active;
-  const isVideo = playingMedia && P.hasVideo;
-  const isAudio = playingMedia && !P.hasVideo && P.hasAudio;
+  const curEntry = playlist[playlistIndex];
+  const isKnownAudio = !!curEntry?.isAudio;
+  const isAudio = playingMedia && !P.hasVideo && !P.hasVideoTrack && (isKnownAudio || (P.fileLoaded && P.hasAudio));
+  const isVideo = playingMedia && !isAudio && (P.hasVideo || P.hasVideoTrack || !isKnownAudio);
 
   document.body.classList.toggle('videoMode', isVideo);
   document.body.classList.toggle('audioMode', isAudio);
@@ -2285,6 +2323,7 @@ function renderState() {
     $('volSlider').value = vol;
     $('volVal').textContent = P.muted ? '0%' : (vol + '%');
   }
+  $('volPill').classList.toggle('at100', !P.muted && vol === 100);
   $('muteBtn').classList.toggle('on', P.muted);
   $('volIcon').innerHTML = (P.muted || vol === 0)
     ? '<path d="M3 7h3l4-3.3v10.6L6 11H3Z" fill="currentColor" stroke="none"/><path d="M12.3 6.8l3.6 4.4M15.9 6.8l-3.6 4.4"/>'
@@ -2643,18 +2682,39 @@ seekWrap.addEventListener('lostpointercapture', () => {
   seekWrap.classList.remove('dragging');
 });
 
-/* Volume */
+/* Volume (stronger tactile 100% magnetic detent + click readout/dblclick to snap 100%) */
 const volSlider = $('volSlider');
 const volPill = $('volPill');
+let volShiftHeld = false;
+let volStuckAt100 = false;
 function endVolDrag() {
   if (volPill.classList.contains('dragging')) wakeUi();
   volPill.classList.remove('dragging');
+  volStuckAt100 = false;
   if (document.activeElement === volSlider) volSlider.blur();
 }
-volSlider.addEventListener('pointerdown', () => volPill.classList.add('dragging'));
+function snapVolumeTo100() {
+  volSlider.value = 100;
+  P.volume = 100;
+  P.muted = false;
+  $('volVal').textContent = '100%';
+  volPill.classList.add('at100');
+  send('setVolume', { volume: 100 });
+}
+volSlider.addEventListener('pointerdown', e => {
+  volShiftHeld = !!e.shiftKey;
+  volStuckAt100 = Math.round(Number(volSlider.value)) === 100;
+  volPill.classList.add('dragging');
+});
+window.addEventListener('pointermove', e => {
+  if (volPill.classList.contains('dragging')) volShiftHeld = !!e.shiftKey;
+});
 volSlider.addEventListener('pointerup', endVolDrag);
 volSlider.addEventListener('pointercancel', endVolDrag);
 volSlider.addEventListener('change', endVolDrag);
+volSlider.addEventListener('dblclick', snapVolumeTo100);
+$('volVal').addEventListener('click', snapVolumeTo100);
+$('volVal').title = 'Нажми для 100%';
 window.addEventListener('pointerup', endVolDrag);
 volPill.addEventListener('mouseleave', () => {
   if (!volPill.classList.contains('dragging') && document.activeElement === volSlider) {
@@ -2663,11 +2723,24 @@ volPill.addEventListener('mouseleave', () => {
 });
 volSlider.addEventListener('input', e => {
   const raw = Number(e.target.value);
-  const v = Math.abs(raw - 100) <= 4 ? 100 : raw;
+  let v = raw;
+  if (!volShiftHeld) {
+    // Hysteresis detent: pulls into 100% within ±8 (92..108) and holds firmly until pulled past ±10 (89 or 111)!
+    const zone = volStuckAt100 ? 10 : 8;
+    if (Math.abs(raw - 100) <= zone) {
+      v = 100;
+      volStuckAt100 = true;
+    } else {
+      volStuckAt100 = false;
+    }
+  } else {
+    volStuckAt100 = false;
+  }
   e.target.value = v;
   P.volume = v;
   P.muted = false;
   $('volVal').textContent = v + '%';
+  volPill.classList.toggle('at100', v === 100);
   send('setVolume', { volume: v });
 });
 volPill.addEventListener('wheel', e => {
