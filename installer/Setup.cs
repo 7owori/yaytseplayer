@@ -233,7 +233,7 @@ namespace YaytsePlayerSetup
 
     internal static class InstallerCore
     {
-        public const string AppVersion = "1.8.2";
+        public const string AppVersion = "1.8.3";
         public const string VideoProgId = "YaytsePlayer.Video";
         public const string AudioProgId = "YaytsePlayer.Audio";
         public const string ImageProgId = "YaytsePlayer.Image";
