@@ -495,11 +495,18 @@ body.uiHidden #controlsWrap{
 #volDrawer{display:inline-flex;align-items:center;gap:6px;padding-right:8px;margin-left:4px}
 #volSlider{
   width:106px;height:20px;-webkit-appearance:none;appearance:none;
-  background:linear-gradient(var(--muted),var(--muted)) calc(66.67% - 2px) center/1px 11px no-repeat,
-             linear-gradient(var(--trackBg),var(--trackBg)) center/100% 4px no-repeat;
+  background:transparent;
   cursor:pointer;outline:none;
 }
+#volRail{display:inline-flex;position:relative}
+#volRail::after{
+  content:'';position:absolute;left:calc(66.67% - 2px);top:50%;transform:translateY(-50%);
+  width:1px;height:11px;background:var(--muted);pointer-events:none;z-index:0;
+}
+#volSlider::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:var(--trackBg)}
+body.collapseVolume #volPill:not(:hover):not(.dragging):not(:has(:focus-visible)) #volDrawer{display:none}
 #volSlider::-webkit-slider-thumb{
+  position:relative;z-index:1;margin-top:-3.5px;
   -webkit-appearance:none;width:11px;height:11px;border-radius:50%;
   background:var(--monoFill);transition:transform .1s;
 }
@@ -704,17 +711,17 @@ body.audioMode #volDrawer{padding-right:5px;margin-left:3px}
   .zoneLeft,.zoneRight{gap:5px}
   .zoneCenter{gap:3px}
 }
-@media (max-width:885px){
+@media (max-width:920px){
   #xformCluster{max-width:0;padding:0;opacity:0;box-shadow:none;overflow:hidden;pointer-events:none}
   #sideDrawer,#infoDrawer{bottom:92px}
 }
-@media (max-width:675px){
+@media (max-width:710px){
   #shotBtn,#shotsDirBtn{display:none}
   #volSlider{width:58px}
   #zoomPill{display:none}
   body.audioMode .ctrlRow{display:flex!important;justify-content:space-between}
 }
-@media (max-width:545px){
+@media (max-width:590px){
   .spdStep{display:none}
   #volSlider,body.audioMode #volSlider{width:46px}
   #volDrawer{margin-left:0}
@@ -723,9 +730,9 @@ body.audioMode #volDrawer{padding-right:5px;margin-left:3px}
   .timeLbl{min-width:38px;font-size:10.5px}
   #controls .zoneCenter button:not(#playBtn){width:26px}
 }
+@media (max-width:485px){#spdPill{display:none}}
 @media (max-width:430px){
   #controls .zoneCenter button:not(#playBtn){width:23px}
-  #spdPill{display:none}
   #controls .ctrlRow{gap:2px}
 }
 
@@ -837,10 +844,29 @@ body.photoEditOpen #editCanvasWrap{display:flex;margin-bottom:58px}
 body.photoEditOpen .photoSideNav{display:none}
 
 /* Filmstrip (Плёнка) right above bottom photo bar */
-#filmstripWrap{
+#filmstripWrap,#mediaStrip{
   display:none;width:fit-content;max-width:100%;margin:0 auto 8px;padding:6px 8px;border-radius:16px;
   background:var(--barBg);box-shadow:var(--shadow),var(--edge);
   overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;
+}
+body:is(.videoMode,.audioMode):not(.photoMode) #mediaStrip:not([hidden]){display:block}
+#mediaTrack{position:relative;--tile:90px;height:52px}
+#mediaTrack.songs{--tile:150px;height:46px}
+#mediaTrack .fthumb{display:flex;align-items:center;position:absolute;top:0;width:var(--tile);height:100%;color:var(--title)}
+#mediaTrack .active{transform:none}
+#mediaTrack .art{display:grid;place-items:center;width:100%;height:100%;font-size:18px;flex:none;overflow:hidden}
+#mediaTrack .art img{min-height:0;min-width:0}
+#mediaTrack .art+span{font:500 11px/1.3 var(--sans);text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#mediaTrack:not(.songs) .art+span{
+  position:absolute;bottom:0;left:0;right:0;color:white;background:linear-gradient(transparent,rgba(0,0,0,.8));padding:10px 5px 3px;
+}
+#mediaTrack.songs .art{width:46px;background:var(--well)}
+#mediaTrack.songs .art+span{margin:0 7px}
+body.mediaStripOn #audioView{padding-bottom:166px;gap:6px}
+@media (max-height:460px){
+  body.mediaStripOn .audioDisc{width:68px;height:68px}
+  body.mediaStripOn .audioDisc svg{width:42px;height:42px}
+  body.mediaStripOn #vizCanvas{height:28px}
 }
 ::selection{background:var(--monoFill);color:var(--monoOnFill)}
 body.photoMode.filmstripOn:not(.photoEditOpen) #filmstripWrap:not([hidden]){display:block}
@@ -1214,6 +1240,11 @@ body.booting #bottomScrim{display:none!important}
       </button>
     </div>
     <div class="srow playbackOnly">
+      <button class="toggle" onclick="toggleBool('hideVolumeSlider')">
+        <i class="sq" id="sqHideVolume"></i><span data-i18n="hideVolumeSlider">Скрывать шкалу громкости</span>
+      </button>
+    </div>
+    <div class="srow playbackOnly">
       <button class="toggle" onclick="toggleBool('repeatVideo')">
         <i class="sq" id="sqRepeat"></i><span data-i18n="repeatVideo">Повторять одиночное видео</span>
       </button>
@@ -1294,7 +1325,7 @@ body.booting #bottomScrim{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.2 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.3 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1373,6 +1404,7 @@ body.booting #bottomScrim{display:none!important}
   <div id="filmstripWrap" hidden>
     <div id="filmstripTrack"></div>
   </div>
+  <div id="mediaStrip" hidden><div id="mediaTrack"></div></div>
 
   <!-- Photo Mode Monochrome Floating Dock: LEFT (Filmstrip + Tools) | CENTER (Nav) | RIGHT (Zoom + Presets + Fill-Window + Info/Settings/FS) -->
   <footer id="photoBar">
@@ -1467,12 +1499,15 @@ body.booting #bottomScrim{display:none!important}
     <div class="ctrlRow">
       <!-- LEFT -->
       <div class="zoneLeft">
+        <div class="capsule">
+          <button class="cbtn" id="mediaFilmBtn" onclick="toggleMediaStrip()" aria-pressed="false" aria-controls="mediaStrip" title="Лента миниатюр (L)"></button>
+        </div>
         <div class="capsule" id="volPill" title="Громкость">
           <button class="cbtn" id="muteBtn" onclick="send('toggleMute')" title="Звук (M)">
             <svg id="volIcon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3l4-3.3v10.6L6 11H3Z" fill="currentColor" stroke="none"/><path d="M12.5 6.4a3.6 3.6 0 0 1 0 5.2M14.5 4.5a6.4 6.4 0 0 1 0 9"/></svg>
           </button>
           <div id="volDrawer">
-            <input id="volSlider" type="range" min="0" max="150" step="1" value="100" aria-label="Громкость">
+            <span id="volRail"><input id="volSlider" type="range" min="0" max="150" step="1" value="100" aria-label="Громкость"></span>
             <span id="volVal">100%</span>
           </div>
         </div>
@@ -1613,9 +1648,10 @@ let S = {
   theme: 'dark', lang: 'ru', volume: 100, pitchCorrection: true,
   hwdec: true, speedStep: 0.1, rememberPosition: true, alwaysOnTop: false,
   autoUpdate: true, quickLook: true, filmstripOpen: false, loopMode: 'off', screenshotDir: '', recent: [],
+  hideVolumeSlider: false,
   autoHideControls: true, repeatVideo: true, screenshotFormat: 'png', screenshotJpegQuality: 90, screenshotPngCompression: 7, hotkeys: {}
 };
-let appVersion = '1.8.2';
+let appVersion = '1.8.3';
 let U = { state: 'idle', ver: '', currentVer: appVersion, progress: -1, error: '', autoReady: false };
 let tube = { state: 'idle' };
 let updHoldUntil = 0;
@@ -1656,6 +1692,7 @@ const I18N = {
     addFiles: 'Файлы', folder: 'Папка', audioTracks: 'Аудиодорожки', subTracks: 'Субтитры',
     loadSub: '+ Файл…', mediaInfo: 'О файле', theme: 'Тема', language: 'Язык',
     speedStep: 'Шаг скорости', shotDir: 'Папка снимков', pngLevel: 'Сжатие без потерь', jpgLevel: 'Качество снимка',
+    hideVolumeSlider: 'Скрывать шкалу громкости',
     autoHideControls: 'Автоскрытие панели видео', repeatVideo: 'Повторять одиночное видео',
     resetKeys: 'Сбросить', keyPrompt: 'Нажми клавишу', keyConflict: 'Клавиша занята', keyInvalid: 'Выбери другую клавишу',
     pitchCorrection: 'Сохранять тон голоса при ускорении',
@@ -1705,6 +1742,7 @@ const I18N = {
     addFiles: 'Files', folder: 'Folder', audioTracks: 'Audio tracks', subTracks: 'Subtitles',
     loadSub: '+ File…', mediaInfo: 'Media info', theme: 'Theme', language: 'Language',
     speedStep: 'Speed step', shotDir: 'Screenshots folder', pngLevel: 'Lossless compression', jpgLevel: 'Screenshot quality',
+    hideVolumeSlider: 'Hide volume slider until hover',
     autoHideControls: 'Auto-hide video controls', repeatVideo: 'Repeat single videos',
     resetKeys: 'Reset', keyPrompt: 'Press a key', keyConflict: 'Already assigned', keyInvalid: 'Choose another key',
     pitchCorrection: 'Keep voice pitch when speeding up',
@@ -1829,7 +1867,7 @@ function wakeUi() {
   if (canAutoHide) {
     afkTimer = setTimeout(() => {
       const isPhoto = typeof PH !== 'undefined' && PH.active;
-      const keepOpen = (isPhoto && hoveringControls) || !!activeDrawer || infoOpen || !$('ctxMenu').hidden
+      const keepOpen = ((isPhoto || mediaStripOpen) && hoveringControls) || !!activeDrawer || infoOpen || !$('ctxMenu').hidden
         || (isPhoto
           ? (photoEditOpen || pPanning || !$('resizeModalBackdrop').hidden || !$('zoomMenu').hidden)
           : (!S.autoHideControls || isSeeking || isPanning || $('volPill').classList.contains('dragging')
@@ -2445,6 +2483,8 @@ function renderSettings() {
   shotRange.value = jpeg ? S.screenshotJpegQuality : S.screenshotPngCompression;
   updateShotValue();
   $('sqAutoHide').classList.toggle('on', S.autoHideControls);
+  $('sqHideVolume').classList.toggle('on', S.hideVolumeSlider);
+  document.body.classList.toggle('collapseVolume', S.hideVolumeSlider);
   $('sqRepeat').classList.toggle('on', S.repeatVideo);
   if (!capturingKey) renderBindings();
   wakeUi();
@@ -2707,6 +2747,7 @@ const videoKeys = [
   [SHIFT+37,'Кадр назад','Previous frame'],[SHIFT+39,'Кадр вперёд','Next frame'],
   [33,'Предыдущий файл','Previous file','prevBtn'],[34,'Следующий файл','Next file','nextBtn'],
   [38,'Громче','Volume up'],[40,'Тише','Volume down'],[77,'Выключить звук','Mute','muteBtn'],
+  [76,'Лента миниатюр','Filmstrip','mediaFilmBtn'],
   [83,'Снимок кадра','Screenshot','shotBtn'],[90,'Медленнее','Slower'],[67,'Быстрее','Faster'],
   [88,'Скорость 1×','Normal speed','spdReadout'],[CTRL+48,'Сбросить трансформации','Reset transforms'],...commonKeys
 ];
@@ -3287,7 +3328,9 @@ photoView.addEventListener('dblclick', e => {
 });
 window.addEventListener('resize', () => {
   if (!PH.active || photoResizeRaf) return;
-  photoResizeRaf = requestAnimationFrame(resizePhotoViewport);
+  // Resize events are coalesced by Chromium. Fit the image before this frame is painted.
+  if (!photoEditOpen) resizePhotoViewport();
+  else photoResizeRaf = requestAnimationFrame(resizePhotoViewport);
 });
 function resizePhotoViewport() {
   photoResizeRaf = 0;
@@ -3307,6 +3350,86 @@ function resizePhotoViewport() {
     applyPhotoTransform();
   }
 }
+
+$('mediaFilmBtn').append($('pFilmBtn').firstElementChild.cloneNode(true));
+let mediaStripOpen = false, mediaRequest = 0, mediaData = null;
+const mediaStrip = $('mediaStrip'), mediaTrack = $('mediaTrack');
+function toggleMediaStrip(on = !mediaStripOpen) {
+  mediaStripOpen = on && !PH.active && !!playlist[playlistIndex];
+  $('mediaFilmBtn').setAttribute('aria-pressed', mediaStripOpen);
+  document.body.classList.toggle('mediaStripOn', mediaStripOpen);
+  refreshMediaStrip();
+  wakeUi();
+}
+function refreshMediaStrip() {
+  ++mediaRequest;
+  const entry = playlist[playlistIndex];
+  if (!mediaStripOpen || !entry || entry.isAudio !== mediaData?.audio) {
+    mediaStrip.hidden = true;
+    mediaData = null;
+    mediaTrack.replaceChildren();
+  }
+  if (mediaStripOpen && entry) send('mediaStrip', {request:mediaRequest});
+}
+function showMediaStrip(data) {
+  if (!mediaStripOpen || data.request !== mediaRequest) return;
+  if (data.active < 0) { toggleMediaStrip(false); return; }
+  mediaData = data;
+  mediaStrip.hidden = false;
+  mediaTrack.classList.toggle('songs', data.audio);
+  mediaTrack.replaceChildren();
+  data.step = parseFloat(getComputedStyle(mediaTrack).getPropertyValue('--tile')) + 6;
+  mediaTrack.style.width = (data.step * data.items.length - 6) + 'px';
+  mediaStrip.scrollLeft = (data.active + .5) * data.step - mediaStrip.clientWidth / 2 + 5;
+  renderMediaTiles();
+}
+// Keep only the visible thumbnails and a small scroll buffer, even for large folders.
+function renderMediaTiles() {
+  if (!mediaData) return;
+  const {items,step,active,audio} = mediaData;
+  const first = Math.max(0, Math.floor(mediaStrip.scrollLeft / step) - 3);
+  const end = Math.min(items.length, Math.ceil((mediaStrip.scrollLeft + mediaStrip.clientWidth) / step) + 3);
+  const keep = new Set();
+  for (const tile of Array.from(mediaTrack.children)) {
+    const i = Number(tile.dataset.pos);
+    if (i < first || i >= end) tile.remove();
+    else keep.add(i);
+  }
+  for (let i=first; i<end; ++i) {
+    if (keep.has(i)) continue;
+    const {path,index} = items[i];
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'fthumb' + (i === active ? ' active' : '');
+    tile.style.left = (i * step) + 'px';
+    tile.dataset.pos = i;
+    tile.title = path.split(/[\\/]/).pop();
+    tile.setAttribute('aria-label', tile.title);
+    if (i === active) tile.setAttribute('aria-current','true');
+    const art = document.createElement('span'), img = new Image();
+    art.className = 'art';
+    art.textContent = audio ? '♫' : '▶';
+    img.alt = '';
+    img.onload = () => art.replaceChildren(img);
+    img.src = 'https://media.yaytseplayer/thumb?p=' + encodeURIComponent(path);
+    const label = document.createElement('span');
+    label.textContent = tile.title;
+    tile.append(art,label);
+    tile.onclick = () => {
+      if (i === active || mediaData?.items !== items) return;
+      if (index < 0) send('openPath',{path});
+      else send('playIndex',{index});
+    };
+    mediaTrack.append(tile);
+  }
+}
+mediaStrip.addEventListener('scroll', renderMediaTiles, {passive:true});
+new ResizeObserver(renderMediaTiles).observe(mediaStrip);
+mediaStrip.addEventListener('wheel', e => {
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  e.preventDefault();
+  mediaStrip.scrollLeft += e.deltaY * 1.4;
+}, {passive:false});
 
 function toggleFilmstrip() {
   S.filmstripOpen = !S.filmstripOpen;
@@ -3507,6 +3630,7 @@ function handlePhotoPayload(m) {
     renderState();
     return;
   }
+  if (mediaStripOpen) toggleMediaStrip(false);
   const wasActive = PH.active;
   const samePath = PH.current && m.current && PH.current.path === m.current.path;
   const nextList = Array.isArray(m.list) ? m.list : PH.list;
@@ -4081,10 +4205,17 @@ window.chrome?.webview?.addEventListener('message', e => {
       applyLang();
       renderSettings();
       break;
+    case 'toggleMediaStrip':
+      toggleMediaStrip();
+      break;
+    case 'mediaStrip':
+      showMediaStrip(m);
+      break;
     case 'playlist':
       playlist = m.playlist || [];
       playlistIndex = m.playlistIndex ?? -1;
       renderPlaylist();
+      if (mediaStripOpen) refreshMediaStrip();
       break;
     case 'fullscreen':
       isFullscreen = !!m.fullscreen;
