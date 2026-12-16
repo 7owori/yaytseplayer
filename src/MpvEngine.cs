@@ -539,6 +539,8 @@ namespace YaytsePlayer
         {
             CurrentPath = filePath ?? "";
             IsIdle = false;
+            // Stop marks the cache paused even when mpv's pause property stays false.
+            IsPaused = false;
             _pendingStartSeconds = startSeconds > 3 ? startSeconds : 0;
             _eofFiredForCurrent = false;
             _metaDirty = true;
@@ -901,15 +903,22 @@ namespace YaytsePlayer
             SetProperty("screenshot-directory", _screenshotDir);
         }
 
-        public string TakeScreenshot()
+        public string TakeScreenshot(PlayerSettings settings)
         {
             if (string.IsNullOrWhiteSpace(_screenshotDir))
                 _screenshotDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "YaytsePlayer");
             try { Directory.CreateDirectory(_screenshotDir); } catch { }
-            var name = "YaytsePlayer_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png";
-            var full = Path.Combine(_screenshotDir, name);
-            Command("screenshot-to-file", full, "subtitles");
-            ShowOsd("Снимок: " + name, 1600);
+            bool jpeg = settings.screenshotFormat == "jpg";
+            SetProperty("screenshot-format", jpeg ? "jpg" : "png");
+            SetProperty("screenshot-png-compression", settings.screenshotPngCompression.ToString(CultureInfo.InvariantCulture));
+            SetProperty("screenshot-jpeg-quality", settings.screenshotJpegQuality.ToString(CultureInfo.InvariantCulture));
+            string stem = "YaytsePlayer_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+            string ext = jpeg ? ".jpg" : ".png";
+            string full = Path.Combine(_screenshotDir, stem + ext);
+            for (int i = 1; File.Exists(full); i++)
+                full = Path.Combine(_screenshotDir, stem + "_" + i + ext);
+            if (Command("screenshot-to-file", full, "subtitles") < 0 || !File.Exists(full)) return null;
+            ShowOsd((settings.lang == "en" ? "Saved: " : "Снимок: ") + Path.GetFileName(full), 1600);
             return full;
         }
 
@@ -1315,6 +1324,7 @@ namespace YaytsePlayer
                         break;
                     case MPV_EVENT_FILE_LOADED:
                         IsIdle = false;
+                        IsPaused = GetProperty("pause") == "yes";
                         _eofFiredForCurrent = false;
                         _metaDirty = true;
                         double d = 0;
@@ -1343,6 +1353,12 @@ namespace YaytsePlayer
                         RaiseStateChanged();
                         break;
                     case MPV_EVENT_PLAYBACK_RESTART:
+                        bool paused = GetProperty("pause") == "yes";
+                        if (paused != IsPaused)
+                        {
+                            IsPaused = paused;
+                            RaiseStateChanged();
+                        }
                         RaisePlaybackRestart();
                         break;
                     case MPV_EVENT_END_FILE:

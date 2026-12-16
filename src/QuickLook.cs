@@ -1176,10 +1176,18 @@ namespace YaytsePlayer
             if (!_settingsSaveDirty) return;
             _settingsSaveDirty = false;
             var snapshot = _settings;
-            if (asyncWrite)
-                ThreadPool.QueueUserWorkItem(delegate { try { SettingsStore.Save(snapshot); } catch { } });
-            else
-                try { SettingsStore.Save(snapshot); } catch { }
+            Action save = delegate
+            {
+                // A long-lived preview must not overwrite newer player settings and key bindings.
+                var latest = SettingsStore.Load();
+                latest.quickLookW = snapshot.quickLookW;
+                latest.quickLookH = snapshot.quickLookH;
+                latest.quickLookZoom = snapshot.quickLookZoom;
+                latest.volume = snapshot.volume;
+                SettingsStore.Save(latest);
+            };
+            if (asyncWrite) ThreadPool.QueueUserWorkItem(delegate { save(); });
+            else save();
         }
 
         private void DisposePhotoBitmap()
@@ -1910,6 +1918,7 @@ namespace YaytsePlayer
                 BeginInvoke((Action)delegate
                 {
                     if (IsDisposed || !Visible || _isPhotoMode || !_mpvReady) return;
+                    if (!_isAudioMode && !_settings.repeatVideo) return;
                     _mpv.SeekAbsolute(0);
                     _mpv.SetPaused(false);
                 });
@@ -2283,6 +2292,9 @@ namespace YaytsePlayer
         private void Hud_MouseLeave(object sender, EventArgs e)
         {
             _hoverBtn = "";
+            _hoverPt = new Point(-100, -100);
+            if (!_draggingSeek && !_draggingVol && !_isPhotoMode)
+                _lastActivityTick = unchecked(Environment.TickCount - 3000);
             _hoverSeekSec = -1;
             _forceRepaint = true;
         }
@@ -2365,9 +2377,11 @@ namespace YaytsePlayer
         {
             if (!_mpvReady || _rcVolTrack.Width <= 4) return;
             double frac = Math.Max(0, Math.Min(1, (double)(x - _rcVolTrack.X) / _rcVolTrack.Width));
-            double vol = Math.Round(frac * 100.0);
+            double vol = Math.Round(frac * 150.0);
+            if (Math.Abs(vol - 100) <= 4) vol = 100;
             _mpv.SetVolume(vol, false);
             _settings.volume = vol;
+            ScheduleSettingsSave();
             _forceRepaint = true;
         }
 
@@ -2438,8 +2452,8 @@ namespace YaytsePlayer
 
             if (_resizeActive && (_animSw.ElapsedTicks - _lastFrameTicks) * 1000 < Stopwatch.Frequency * 10) return;
             int now = Environment.TickCount;
-            bool keepHudVisible = _isAudioMode || _draggingSeek || _draggingVol || (!_isPhotoMode && _mpvReady && _mpv.IsPaused)
-                || _rcTopBar.Contains(_hoverPt) || _rcBottomBar.Contains(_hoverPt);
+            bool keepHudVisible = _isAudioMode || _draggingSeek || _draggingVol || (!_isPhotoMode && !_settings.autoHideControls)
+                || _rcTopBar.Contains(_hoverPt) || (_isPhotoMode && _rcBottomBar.Contains(_hoverPt));
 
             float targetAlpha = (keepHudVisible || unchecked(now - _lastActivityTick) < 2500) ? 1.0f : 0.0f;
             if (Math.Abs(_hudAlpha - targetAlpha) > 0.01f)
@@ -3021,7 +3035,7 @@ namespace YaytsePlayer
             int trackH = seekHot ? 5 : 3;
 
             _rcSeekTrack = new Rectangle(trackX, seekY - trackH / 2, trackW, trackH);
-            _rcSeekHit = new Rectangle(trackX - 4, bar.Y + 2, trackW + 8, 20);
+            _rcSeekHit = new Rectangle(trackX - 4, bar.Y - 8, trackW + 8, 32);
 
             using (var tb = new SolidBrush(Color.FromArgb((int)(185 * af), 195, 195, 195)))
             using (var sfL = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center })
@@ -3161,7 +3175,7 @@ namespace YaytsePlayer
                 }
             });
 
-            int volW = Math.Min(64, Math.Max(34, (midX - btnSz * 2) - (_rcBtnMute.Right + 16)));
+            int volW = Math.Min(104, Math.Max(34, (midX - btnSz * 2) - (_rcBtnMute.Right + 16)));
             if (volW >= 34)
             {
                 int vx = _rcBtnMute.Right + 4;
@@ -3172,7 +3186,7 @@ namespace YaytsePlayer
                 using (var br = new SolidBrush(Color.FromArgb((int)(54 * af), 255, 255, 255)))
                     g.FillPath(br, gp);
 
-                double vfrac = s.muted ? 0 : Math.Max(0, Math.Min(1, s.volume / 100.0));
+                double vfrac = s.muted ? 0 : Math.Max(0, Math.Min(1, s.volume / 150.0));
                 int vfw = (int)Math.Round(volW * vfrac);
                 if (vfw > 0)
                 {
@@ -3180,6 +3194,9 @@ namespace YaytsePlayer
                     using (var br = new SolidBrush(Color.FromArgb((int)(215 * af), 232, 232, 232)))
                         g.FillPath(br, gp);
                 }
+                int unityX = vx + (int)Math.Round(volW * 2.0 / 3);
+                using (var mark = new Pen(Color.FromArgb((int)(135 * af), 255, 255, 255)))
+                    g.DrawLine(mark, unityX, vy - 5, unityX, vy + 5);
                 using (var br = new SolidBrush(Color.FromArgb(alpha, 240, 240, 240)))
                     g.FillEllipse(br, vx + vfw - 4, vy - 4, 8, 8);
             }
