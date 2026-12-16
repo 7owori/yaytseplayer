@@ -34,6 +34,7 @@ namespace YaytsePlayer
         public bool filmstripOpen { get; set; }
         public string lastSeenVersion { get; set; }
         public bool autoHideControls { get; set; }
+        public bool hideVolumeSlider { get; set; }
         public bool repeatVideo { get; set; }
         public string loopMode { get; set; }
         public string screenshotDir { get; set; }
