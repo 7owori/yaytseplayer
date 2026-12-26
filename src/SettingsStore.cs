@@ -114,7 +114,7 @@ namespace YaytsePlayer
                         if (s.recent == null) s.recent = new List<RecentItem>();
                         if (s.positions == null) s.positions = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
                         if (s.theme != "light" && s.theme != "dark") s.theme = "dark";
-                        if (s.lang != "en" && s.lang != "ru") s.lang = "ru";
+                        s.lang = NormalizeLang(s.lang);
                         if (s.speedStep <= 0.01 || s.speedStep > 1.0) s.speedStep = 0.1;
                         if (s.hotkeys == null) s.hotkeys = new Dictionary<string, int>();
                         if (s.screenshotFormat != "jpg") s.screenshotFormat = "png";
@@ -130,6 +130,20 @@ namespace YaytsePlayer
             }
             catch { }
             return new PlayerSettings();
+        }
+
+        public static string NormalizeLang(string lang)
+        {
+            if (string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase)) return "en";
+            if (string.Equals(lang, "uk", StringComparison.OrdinalIgnoreCase) || string.Equals(lang, "ua", StringComparison.OrdinalIgnoreCase)) return "uk";
+            return "ru";
+        }
+
+        public static string Tr(string lang, string ru, string uk, string en)
+        {
+            if (lang == "en") return en;
+            if (lang == "uk") return uk;
+            return ru;
         }
 
         public static void Save(PlayerSettings settings)

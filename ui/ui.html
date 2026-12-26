@@ -1070,7 +1070,7 @@ body.booting #bottomScrim{display:none!important}
     <span><kbd>Z</kbd><kbd>C</kbd> <i style="font-style:normal" data-i18n="hkSpeed">±0,1× скорость</i></span>
     <span><kbd>←</kbd><kbd>→</kbd> <i style="font-style:normal" data-i18n="hkSeek15">±15 с</i></span>
     <span><kbd>Shift+←</kbd><kbd>Shift+→</kbd> <i style="font-style:normal" data-i18n="hkFrame">по кадру</i></span>
-    <span><kbd>Колесо</kbd> <i style="font-style:normal" data-i18n="hkZoom">зум + ЛКМ панорама</i></span>
+    <span><kbd data-i18n="wheelKey">Колесо</kbd> <i style="font-style:normal" data-i18n="hkZoom">зум + ЛКМ панорама</i></span>
     <span><kbd>R</kbd> <i style="font-style:normal" data-i18n="hkRotate">поворот</i></span>
     <span><kbd>H</kbd><kbd>V</kbd> <i style="font-style:normal" data-i18n="hkFlip">отразить</i></span>
     <span><kbd>F</kbd> <i style="font-style:normal" data-i18n="hkFs">полный экран</i></span>
@@ -1247,6 +1247,7 @@ body.booting #bottomScrim{display:none!important}
       <span data-i18n="language">Язык</span>
       <div class="pill" id="langSeg">
         <button data-v="ru" onclick="setSetting('lang','ru')">RU</button>
+        <button data-v="uk" onclick="setSetting('lang','uk')">UA</button>
         <button data-v="en" onclick="setSetting('lang','en')">EN</button>
       </div>
     </div>
@@ -1341,7 +1342,7 @@ body.booting #bottomScrim{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.6 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.7 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1669,7 +1670,7 @@ let S = {
   hideVolumeSlider: false,
   autoHideControls: true, repeatVideo: true, screenshotFormat: 'png', screenshotJpegQuality: 90, screenshotPngCompression: 7, hotkeys: {}
 };
-let appVersion = '1.8.6';
+let appVersion = '1.8.7';
 let U = { state: 'idle', ver: '', currentVer: appVersion, progress: -1, error: '', autoReady: false };
 let tube = { state: 'idle' };
 let updHoldUntil = 0;
@@ -1705,7 +1706,7 @@ const I18N = {
     heroSub: 'Воспроизводит любые видео, аудио и фото форматы — с ускорением, зумом, редактором и QuickLook',
     openFile: 'Открыть файл', openFolder: 'Открыть папку',
     dropHint: 'Перетащи любой файл сюда:', recent: 'Недавние', clear: 'Очистить',
-    hkSpeed: '±0,1× скорость', hkSeek15: '±15 с', hkFrame: 'по кадру', hkZoom: 'зум + ЛКМ панорама',
+    hkSpeed: '±0,1× скорость', hkSeek15: '±15 с', hkFrame: 'по кадру', hkZoom: 'зум + ЛКМ панорама', wheelKey: 'Колесо',
     hkRotate: 'поворот', hkFlip: 'отразить', hkFs: 'полный экран',
     addFiles: 'Файлы', folder: 'Папка', audioTracks: 'Аудиодорожки', subTracks: 'Субтитры',
     loadSub: '+ Файл…', mediaInfo: 'О файле', theme: 'Тема', language: 'Язык',
@@ -1747,7 +1748,63 @@ const I18N = {
     proportions: 'Пропорции', reset: 'Сбросить', saveCopy: 'Копия…', save: 'Сохранить',
     resizeTitle: 'Изменение размера изображения', widthPx: 'Ширина (px)', heightPx: 'Высота (px)',
     keepAspect: 'Сохранять пропорции', fileFmt: 'Формат', quality: 'Качество',
-    ratioFree: 'Произвольно', ratioOrig: 'Оригинал', ratioSq: 'Квадрат', fColor: 'Цвет', fMp: 'Мегапиксели'
+    ratioFree: 'Произвольно', ratioOrig: 'Оригинал', ratioSq: 'Квадрат', fColor: 'Цвет', fMp: 'Мегапиксели',
+    repeatPrefix: 'Повтор · ', speedPrefix: 'Скорость: ',
+    previewLoading: ' · Загрузка…', psdCompatHint: 'Сохрани PSD с включённой максимальной совместимостью.',
+    previewUnavailable: 'Предпросмотр недоступен', previewThumb: 'Миниатюра', previewLabel: 'Просмотр'
+  },
+  uk: {
+    open: 'Відкрити', change: 'Змінити', playlist: 'Плейлист', tracks: 'Доріжки', settings: 'Налаштування',
+    dropTitle: 'Кидай сюди', dropSub: 'Відео, аудіо, фото, теки або субтитри',
+    heroSub: 'Відтворює будь-які відео-, аудіо- та фотоформати — з прискоренням, зумом, редактором і QuickLook',
+    openFile: 'Відкрити файл', openFolder: 'Відкрити теку',
+    dropHint: 'Перетягни будь-який файл сюди:', recent: 'Нещодавні', clear: 'Очистити',
+    hkSpeed: '±0,1× швидкість', hkSeek15: '±15 с', hkFrame: 'по кадру', hkZoom: 'зум + ЛКМ панорама', wheelKey: 'Коліщатко',
+    hkRotate: 'поворот', hkFlip: 'віддзеркалити', hkFs: 'повний екран',
+    addFiles: 'Файли', folder: 'Тека', audioTracks: 'Аудіодоріжки', subTracks: 'Субтитри',
+    loadSub: '+ Файл…', mediaInfo: 'Про файл', theme: 'Тема', language: 'Мова',
+    speedStep: 'Крок швидкості', shotDir: 'Тека знімків', pngLevel: 'Стиснення без втрат', jpgLevel: 'Якість знімка',
+    hideVolumeSlider: 'Ховати шкалу гучності',
+    autoHideControls: 'Автоприховування панелі відео', repeatVideo: 'Повторювати одиночне відео',
+    resetKeys: 'Скинути', keyPrompt: 'Натисни клавішу', keyConflict: 'Клавіша зайнята', keyInvalid: 'Обери іншу клавішу',
+    pitchCorrection: 'Зберігати тон голосу при прискоренні',
+    hwdec: 'Апаратне прискорення (GPU)', rememberPos: 'Запам’ятовувати місце перегляду',
+    alwaysTop: 'Поверх усіх вікон (T)', autoUpdate: 'Перевіряти та ставити оновлення',
+    quickLook: 'Швидкий перегляд по Пробілу (QuickLook)',
+    defaultApp: 'Плеєр за замовчуванням', openWinSet: 'Налаштувати…',
+    version: 'Версія', checkUpd: 'Перевірити оновлення',
+    tubeName: 'Яйцатюб', tubeHint: 'Завантаження відео та аудіо з YouTube',
+    tubeDownload: 'Завантажити', tubeBusy: 'Завантаження…', tubeDone: 'Установник у «Завантаженнях»',
+    tubeFolder: 'Показати', tubeError: 'Не вдалося завантажити установник', tubeRetry: 'Повторити',
+    kPhotoStep: 'Попереднє / наступне фото', kPhotoZoom: 'Змінити масштаб',
+    kPhotoFit: 'Вписати у вікно', kActual: 'Масштаб 100%', kFilmstrip: 'Стрічка мініатюр',
+    updChecking: 'Перевіряю…', updLoading: 'Оновлюю…', updTo: 'Оновити до ',
+    updLatest: '✓ остання версія', updErrHint: 'Не вдалося перевірити або завантажити оновлення. Перевір інтернет.',
+    updRestart: 'Програма перезапуститься сама', updDoneToast: 'Оновлено до ',
+    updReadyToast: 'Доступне оновлення ', updInstallNow: 'Оновити',
+    shortcuts: 'Гарячі клавіші',
+    kPlay: 'Пауза / Відтворення', kSpeedZC: 'Швидкість −0,1× / +0,1× (X: 1,0×)',
+    kSeek15: 'Перемотка на ±15 сек', kFrame: 'Пауза та крок на 1 кадр',
+    kZoom: 'Зум відео', kRotR: 'Повернути +90° (Shift+R: −90°)',
+    kFlipHV: 'Віддзеркалити по гор. / верт.', kVol: 'Гучність ±5%',
+    kShot: 'Знімок кадру', kInfo: 'Про файл і гістограма', kFs: 'Повний екран',
+    kQuickLook: 'Швидкий перегляд файлу в Провіднику',
+    loopOff: 'Вимк', loopOne: '1 файл', loopAll: 'Список',
+    plEmpty: 'Плейлист порожній. Додай файли або перетягни теку.',
+    noTracks: 'Немає доріжок', subsOff: 'Вимкнені',
+    searchPh: 'Пошук у плейлисті…',
+    fFormat: 'Тип файлу', fVideo: 'Відео', fAudio: 'Аудіо', fRes: 'Роздільність',
+    fFps: 'Кадрів/с', fSr: 'Частота', fSize: 'Розмір', fDur: 'Тривалість',
+    fBitrate: 'Бітрейт', colorHist: 'Колірна гістограма',
+    noFileLoaded: 'Відкрий відео, аудіо або фото, щоб подивитися дані про файл.',
+    editPhoto: 'Змінити', cancel: 'Скасувати', straighten: 'Вирівняти', rotateTitle: 'Повернути',
+    proportions: 'Пропорції', reset: 'Скинути', saveCopy: 'Копія…', save: 'Зберегти',
+    resizeTitle: 'Зміна розміру зображення', widthPx: 'Ширина (px)', heightPx: 'Висота (px)',
+    keepAspect: 'Зберігати пропорції', fileFmt: 'Формат', quality: 'Якість',
+    ratioFree: 'Довільно', ratioOrig: 'Оригінал', ratioSq: 'Квадрат', fColor: 'Колір', fMp: 'Мегапікселі',
+    repeatPrefix: 'Повтор · ', speedPrefix: 'Швидкість: ',
+    previewLoading: ' · Завантаження…', psdCompatHint: 'Збережи PSD з увімкненою максимальною сумісністю.',
+    previewUnavailable: 'Попередній перегляд недоступний', previewThumb: 'Мініатюра', previewLabel: 'Перегляд'
   },
   en: {
     open: 'Open', change: 'Change', playlist: 'Playlist', tracks: 'Tracks', settings: 'Settings',
@@ -1755,7 +1812,7 @@ const I18N = {
     heroSub: 'Plays every video, audio, and photo format — with speed control, zoom, editor, and QuickLook',
     openFile: 'Open file', openFolder: 'Open folder',
     dropHint: 'Drag any media file here:', recent: 'Recent', clear: 'Clear',
-    hkSpeed: '±0.1× speed', hkSeek15: '±15s', hkFrame: 'frame step', hkZoom: 'zoom + LMB pan',
+    hkSpeed: '±0.1× speed', hkSeek15: '±15s', hkFrame: 'frame step', hkZoom: 'zoom + LMB pan', wheelKey: 'Wheel',
     hkRotate: 'rotate', hkFlip: 'flip', hkFs: 'fullscreen',
     addFiles: 'Files', folder: 'Folder', audioTracks: 'Audio tracks', subTracks: 'Subtitles',
     loadSub: '+ File…', mediaInfo: 'Media info', theme: 'Theme', language: 'Language',
@@ -1797,7 +1854,10 @@ const I18N = {
     proportions: 'Aspect ratio', reset: 'Reset', saveCopy: 'Save copy…', save: 'Save',
     resizeTitle: 'Resize image', widthPx: 'Width (px)', heightPx: 'Height (px)',
     keepAspect: 'Keep aspect ratio', fileFmt: 'Format', quality: 'Quality',
-    ratioFree: 'Free', ratioOrig: 'Original', ratioSq: 'Square', fColor: 'Color', fMp: 'Megapixels'
+    ratioFree: 'Free', ratioOrig: 'Original', ratioSq: 'Square', fColor: 'Color', fMp: 'Megapixels',
+    repeatPrefix: 'Repeat · ', speedPrefix: 'Speed: ',
+    previewLoading: ' · Loading…', psdCompatHint: 'Save the PSD with Maximize Compatibility enabled.',
+    previewUnavailable: 'Preview unavailable', previewThumb: 'Thumbnail', previewLabel: 'Preview'
   }
 };
 const tr = key => (I18N[S.lang] || I18N.ru)[key] || key;
@@ -1829,7 +1889,7 @@ function fmtTime(sec) {
 function fmtSpeed(sp) {
   const r = Math.round((sp || 1) * 100) / 100;
   const s = (Math.abs(r * 10 - Math.round(r * 10)) < 0.001) ? r.toFixed(1) : r.toFixed(2);
-  return (S.lang === 'ru' ? s.replace('.', ',') : s) + '×';
+  return (S.lang !== 'en' ? s.replace('.', ',') : s) + '×';
 }
 
 function showToast(text, action, actionLabel) {
@@ -1855,17 +1915,17 @@ function fmtBytes(bytes) {
   let i = 0, v = bytes;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
   const s = (i === 0 ? String(Math.round(v)) : (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)));
-  return (S.lang === 'ru' ? s.replace('.', ',') : s) + ' ' + units[i];
+  return (S.lang !== 'en' ? s.replace('.', ',') : s) + ' ' + units[i];
 }
 
 function fmtBitrate(bps) {
   if (!bps || bps <= 0) return '';
   if (bps >= 1e6) {
     const s = (bps / 1e6).toFixed(1);
-    return (S.lang === 'ru' ? s.replace('.', ',') + ' Мбит/с' : s + ' Mbps');
+    return S.lang === 'en' ? (s + ' Mbps') : (s.replace('.', ',') + (S.lang === 'uk' ? ' Мбіт/с' : ' Мбит/с'));
   }
   const s = Math.round(bps / 1000);
-  return s + (S.lang === 'ru' ? ' кбит/с' : ' kbps');
+  return s + (S.lang === 'en' ? ' kbps' : S.lang === 'uk' ? ' кбіт/с' : ' кбит/с');
 }
 
 function fmtAspect(w, h) {
@@ -2208,7 +2268,7 @@ function renderInfoPanel() {
       const ar = fmtAspect(nw, nh);
       rows.push([tr('fRes'), `${nw} × ${nh}${ar ? ' · ' + ar : ''}`]);
       const mp = (nw * nh) / 1e6;
-      rows.push([tr('fMp'), (mp >= 10 ? mp.toFixed(1) : mp.toFixed(2)).replace('.', S.lang === 'ru' ? ',' : '.') + ' MP']);
+      rows.push([tr('fMp'), (mp >= 10 ? mp.toFixed(1) : mp.toFixed(2)).replace('.', S.lang !== 'en' ? ',' : '.') + ' MP']);
     }
     if (c.fileSize > 0) rows.push([tr('fSize'), fmtBytes(c.fileSize)]);
     if (c.pixelFormat) rows.push([tr('fColor'), c.pixelFormat]);
@@ -2508,7 +2568,7 @@ function renderLoopBtn() {
   if (ab) {
     ab.classList.toggle('on', mode !== 'off');
     ab.setAttribute('aria-pressed', mode !== 'off');
-    ab.title = (S.lang === 'en' ? 'Repeat · ' : 'Повтор · ') + map[mode];
+    ab.title = tr('repeatPrefix') + map[mode];
     $('audioLoopTag').hidden = mode !== 'one';
   }
 }
@@ -2821,25 +2881,25 @@ window.addEventListener('drop', e => {
 /* Physical Windows keys, shared with PlayerForm.HandlePlayerKey. */
 const SHIFT = 65536, CTRL = 131072, ALT = 262144;
 const commonKeys = [
-  [70,'Полный экран','Fullscreen','fsBtn'],[73,'О файле','File info','btnInfo'],
-  [84,'Поверх всех окон','Always on top'],[82,'Поворот вправо','Rotate right','rotRBtn'],
-  [SHIFT+82,'Поворот влево','Rotate left','rotLBtn'],[72,'Отразить по горизонтали','Flip horizontally','flipHBtn'],
-  [86,'Отразить по вертикали','Flip vertically','flipVBtn'],[CTRL+79,'Открыть файл','Open file']
+  [70,'Полный экран','Повний екран','Fullscreen','fsBtn'],[73,'О файле','Про файл','File info','btnInfo'],
+  [84,'Поверх всех окон','Поверх усіх вікон','Always on top'],[82,'Поворот вправо','Поворот праворуч','Rotate right','rotRBtn'],
+  [SHIFT+82,'Поворот влево','Поворот ліворуч','Rotate left','rotLBtn'],[72,'Отразить по горизонтали','Віддзеркалити по горизонталі','Flip horizontally','flipHBtn'],
+  [86,'Отразить по вертикали','Віддзеркалити по вертикалі','Flip vertically','flipVBtn'],[CTRL+79,'Открыть файл','Відкрити файл','Open file']
 ];
 const videoKeys = [
-  [32,'Пауза / воспроизведение','Play / pause','playBtn'],[37,'Назад на 15 с','Back 15 s'],[39,'Вперёд на 15 с','Forward 15 s'],
-  [SHIFT+37,'Кадр назад','Previous frame'],[SHIFT+39,'Кадр вперёд','Next frame'],
-  [33,'Предыдущий файл','Previous file','prevBtn'],[34,'Следующий файл','Next file','nextBtn'],
-  [38,'Громче','Volume up'],[40,'Тише','Volume down'],[77,'Выключить звук','Mute','muteBtn'],
-  [76,'Лента миниатюр','Filmstrip','mediaFilmBtn'],
-  [83,'Снимок кадра','Screenshot','shotBtn'],[90,'Медленнее','Slower'],[67,'Быстрее','Faster'],
-  [88,'Скорость 1×','Normal speed','spdReadout'],[CTRL+48,'Сбросить трансформации','Reset transforms'],...commonKeys
+  [32,'Пауза / воспроизведение','Пауза / відтворення','Play / pause','playBtn'],[37,'Назад на 15 с','Назад на 15 с','Back 15 s'],[39,'Вперёд на 15 с','Уперед на 15 с','Forward 15 s'],
+  [SHIFT+37,'Кадр назад','Кадр назад','Previous frame'],[SHIFT+39,'Кадр вперёд','Кадр уперед','Next frame'],
+  [33,'Предыдущий файл','Попередній файл','Previous file','prevBtn'],[34,'Следующий файл','Наступний файл','Next file','nextBtn'],
+  [38,'Громче','Гучніше','Volume up'],[40,'Тише','Тихіше','Volume down'],[77,'Выключить звук','Вимкнути звук','Mute','muteBtn'],
+  [76,'Лента миниатюр','Стрічка мініатюр','Filmstrip','mediaFilmBtn'],
+  [83,'Снимок кадра','Знімок кадру','Screenshot','shotBtn'],[90,'Медленнее','Повільніше','Slower'],[67,'Быстрее','Швидше','Faster'],
+  [88,'Скорость 1×','Швидкість 1×','Normal speed','spdReadout'],[CTRL+48,'Сбросить трансформации','Скинути трансформації','Reset transforms'],...commonKeys
 ];
 const photoKeys = [
-  [37,'Предыдущее фото','Previous photo','pPrevBtn'],[39,'Следующее фото','Next photo','pNextBtn'],
-  [187,'Увеличить','Zoom in'],[189,'Уменьшить','Zoom out'],[48,'Вписать в окно','Fit to window'],
-  [49,'Масштаб 100%','Actual size'],[76,'Лента миниатюр','Filmstrip'],[69,'Редактор','Edit'],
-  [CTRL+83,'Сохранить','Save'],[CTRL+80,'Печать','Print'],[46,'Удалить','Delete'],...commonKeys
+  [37,'Предыдущее фото','Попереднє фото','Previous photo','pPrevBtn'],[39,'Следующее фото','Наступне фото','Next photo','pNextBtn'],
+  [187,'Увеличить','Збільшити','Zoom in'],[189,'Уменьшить','Зменшити','Zoom out'],[48,'Вписать в окно','Вписати у вікно','Fit to window'],
+  [49,'Масштаб 100%','Масштаб 100%','Actual size'],[76,'Лента миниатюр','Стрічка мініатюр','Filmstrip'],[69,'Редактор','Редактор','Edit'],
+  [CTRL+83,'Сохранить','Зберегти','Save'],[CTRL+80,'Печать','Друк','Print'],[46,'Удалить','Видалити','Delete'],...commonKeys
 ];
 const keyNames = {8:'Backspace',13:'Enter',32:'Space',33:'PgUp',34:'PgDn',35:'End',36:'Home',37:'←',38:'↑',39:'→',40:'↓',
   45:'Ins',46:'Del',186:';',187:'+',188:',',189:'−',190:'.',191:'/',192:'~',219:'[',220:'\\',221:']',222:"'"};
@@ -2856,9 +2916,9 @@ const boundKey = (photo, original) => S.hotkeys[keyId(photo, original)] ?? origi
 function renderBindings(photo = PH.active) {
   const wrap = $('keyBindings');
   wrap.replaceChildren();
-  for (const [original, ru, en, id] of photo ? photoKeys : videoKeys) {
+  for (const [original, ru, uk, en, id] of photo ? photoKeys : videoKeys) {
     const btn = document.createElement('button'), label = document.createElement('span');
-    label.textContent = S.lang === 'en' ? en : ru;
+    label.textContent = S.lang === 'en' ? en : S.lang === 'uk' ? uk : ru;
     btn.textContent = keyName(boundKey(photo, original));
     btn.title = label.textContent + ' (' + btn.textContent + ')';
     const target = photo ? ({70:'pFsBtn',73:'pInfoBtn',76:'pFilmBtn',69:'pEditBtn',46:'pDelBtn',[CTRL+80]:'pPrintBtn'})[original] || (original === 37 || original === 39 ? id : null) : id;
@@ -2919,7 +2979,7 @@ function captureBinding(e, chord) {
     showToast(tr('keyInvalid')); return;
   }
   const clash = (photo ? photoKeys : videoKeys).find(([k]) => k !== original && boundKey(photo,k) === chord);
-  if (clash) { showToast(tr('keyConflict') + ' · ' + clash[S.lang === 'en' ? 2 : 1]); return; }
+  if (clash) { showToast(tr('keyConflict') + ' · ' + clash[S.lang === 'en' ? 3 : S.lang === 'uk' ? 2 : 1]); return; }
   const keys = {...S.hotkeys}, id = keyId(photo,original);
   if (original === chord) delete keys[id]; else keys[id] = chord;
   cancelKeyCapture();
@@ -3733,7 +3793,7 @@ function handlePhotoPayload(m) {
     document.body.classList.remove('booting');
     document.body.classList.add('photoMode');
     photoView.hidden = false;
-    showPreviewNote(m.current.format + (S.lang === 'en' ? ' · Loading…' : ' · Загрузка…'));
+    showPreviewNote(m.current.format + tr('previewLoading'));
   }
   const failPhoto = () => {
     if (seq !== photoLoadSeq || !PH.active) return;
@@ -3745,8 +3805,8 @@ function handlePhotoPayload(m) {
     photoView.hidden = false;
     photoImg.removeAttribute('src');
     const hint = m.current.format === 'PSD'
-      ? (S.lang === 'en' ? 'Save the PSD with Maximize Compatibility enabled.' : 'Сохрани PSD с включённой максимальной совместимостью.')
-      : (S.lang === 'en' ? 'Preview unavailable' : 'Предпросмотр недоступен');
+      ? tr('psdCompatHint')
+      : tr('previewUnavailable');
     showPreviewNote(hint, true);
     send('photoReady');
   };
@@ -3772,8 +3832,7 @@ function handlePhotoPayload(m) {
       $('homeView').hidden = true;
       photoFitWindow(false);
       if (m.current.previewOnly) {
-        const label = PH.current.thumbnail ? (S.lang === 'en' ? 'Thumbnail' : 'Миниатюра') :
-          (S.lang === 'en' ? 'Preview' : 'Просмотр');
+        const label = PH.current.thumbnail ? tr('previewThumb') : tr('previewLabel');
         showPreviewNote(m.current.format + ' · ' + label);
         if (!PH.current.width) { PH.current.width = photoImg.naturalWidth; PH.current.height = photoImg.naturalHeight; }
       }
@@ -4035,7 +4094,7 @@ $('edStraighten').addEventListener('input', e => {
   edStraighten = parseFloat(e.target.value) || 0;
   animEdStraighten = edStraighten;
   const txt = (edStraighten > 0 ? '+' : '') + (Math.abs(edStraighten % 1) > 0.01 ? edStraighten.toFixed(1) : Math.round(edStraighten)) + '°';
-  $('edDegVal').textContent = txt.replace('.', S.lang === 'ru' ? ',' : '.');
+  $('edDegVal').textContent = txt.replace('.', S.lang !== 'en' ? ',' : '.');
   if (!edAnimRaf) drawEditFrame(animEdCw, animEdCh, animEdFit, animEdRot, animEdFx, animEdFy, animEdStraighten);
 });
 $('edStraighten').addEventListener('dblclick', () => {
@@ -4340,7 +4399,7 @@ window.chrome?.webview?.addEventListener('message', e => {
       }
       break;
     case 'speedHud':
-      if (!P.hasVideo) showToast((S.lang === 'en' ? 'Speed: ' : 'Скорость: ') + fmtSpeed(m.speed));
+      if (!P.hasVideo) showToast(tr('speedPrefix') + fmtSpeed(m.speed));
       break;
     case 'toast':
       showToast(m.text, m.action, m.actionLabel);

@@ -1523,7 +1523,7 @@ namespace YaytsePlayer
                     SizeAndCenter(_settings.quickLookW >= 380 ? _settings.quickLookW : 780,
                                   _settings.quickLookH >= 220 ? _settings.quickLookH : 460, repositionOnActiveScreen);
             }
-            _photoStatus = _settings.lang == "en" ? "Loading…" : "Загрузка…";
+            _photoStatus = SettingsStore.Tr(_settings.lang, "Загрузка…", "Завантаження…", "Loading…");
             _forceRepaint = true;
             // Decode, including cold opens, outside the UI thread. The newest selection wins.
             Func<bool> stale = delegate { return gen != Volatile.Read(ref _loadGen) || _closing; };
@@ -1555,7 +1555,7 @@ namespace YaytsePlayer
                         disposeResult();
                         if (!document) { StartMpvPreview(filePath, repositionOnActiveScreen, false); return; }
                         DisposePhotoBitmap();
-                        _photoStatus = _settings.lang == "en" ? "Preview unavailable" : "Предпросмотр недоступен";
+                        _photoStatus = SettingsStore.Tr(_settings.lang, "Предпросмотр недоступен", "Попередній перегляд недоступний", "Preview unavailable");
                         _forceRepaint = true;
                         RenderTick();
                     });
@@ -1718,7 +1718,7 @@ namespace YaytsePlayer
                 }
                 _folderIndex = Math.Min(oldIdx, _folderMedia.Count - 1);
                 LoadPreviewFile(_folderMedia[_folderIndex], false);
-                ShowOsd(_settings.lang == "en" ? "Moved to Recycle Bin" : "Удалено в корзину");
+                ShowOsd(SettingsStore.Tr(_settings.lang, "Удалено в корзину", "Видалено до кошика", "Moved to Recycle Bin"));
             }
         }
 
@@ -1734,7 +1734,7 @@ namespace YaytsePlayer
                 _tgtPhotoPanY = 0f;
                 _lastAnimTicks = _animSw.ElapsedTicks;
                 if (_renderTimer.Interval != 10) _renderTimer.Interval = 10;
-                if (showOsd) ShowOsd(_settings.lang == "en" ? "Fit to window" : "По размеру окна");
+                if (showOsd) ShowOsd(SettingsStore.Tr(_settings.lang, "По размеру окна", "За розміром вікна", "Fit to window"));
             }
             else if (_mpvReady)
             {
@@ -1753,11 +1753,11 @@ namespace YaytsePlayer
             if (!_photoActualSize)
             {
                 _photoZoom = _tgtPhotoZoom = 1.0;
-                ShowOsd(_settings.lang == "en" ? "Fit to window" : "По размеру окна");
+                ShowOsd(SettingsStore.Tr(_settings.lang, "По размеру окна", "За розміром вікна", "Fit to window"));
             }
             else
             {
-                ShowOsd(_settings.lang == "en" ? "Actual size (1:1)" : "Фактический размер (1:1)");
+                ShowOsd(SettingsStore.Tr(_settings.lang, "Фактический размер (1:1)", "Фактичний розмір (1:1)", "Actual size (1:1)"));
             }
             _forceRepaint = true;
         }
@@ -2986,7 +2986,7 @@ namespace YaytsePlayer
             // Optional metadata pill badge (resolution / format / folder index)
             var metaParts = new List<string>();
             if (_isPhotoMode && _photoBmp != null && object.Equals(_photoBmp.Tag, "thumbnail"))
-                metaParts.Add(_settings.lang == "en" ? "Thumbnail" : "Миниатюра");
+                metaParts.Add(SettingsStore.Tr(_settings.lang, "Миниатюра", "Мініатюра", "Thumbnail"));
             if (!isAudioCard && s.videoWidth > 0 && s.videoHeight > 0)
                 metaParts.Add(s.videoWidth + "×" + s.videoHeight);
             if (_folderMedia.Count > 1 && _folderIndex >= 0)
@@ -3013,7 +3013,7 @@ namespace YaytsePlayer
             }
 
             string titleText = isAudioCard
-                ? (_settings.lang == "en" ? "Quick Preview · Enter — open in YaytsePlayer" : "Быстрый просмотр · Enter — открыть в ЯйцеПлеере")
+                ? SettingsStore.Tr(_settings.lang, "Быстрый просмотр · Enter — открыть в ЯйцеПлеере", "Швидкий перегляд · Enter — відкрити в ЯйцеПлеєрі", "Quick Preview · Enter — open in YaytsePlayer")
                 : Path.GetFileName(_currentPath);
             using (var tb = new SolidBrush(Color.FromArgb((int)((isAudioCard ? 165 : 235) * af), 235, 235, 235)))
             using (var sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })

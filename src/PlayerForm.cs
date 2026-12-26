@@ -1262,7 +1262,7 @@ namespace YaytsePlayer
             {
                 if (idx >= 0 && idx < _photoList.Count) _photoList.RemoveAt(idx);
                 _photoListDirty = true;
-                SendToast(_settings.lang == "en" ? "Moved to Recycle Bin" : "Перемещено в корзину");
+                SendToast(SettingsStore.Tr(_settings.lang, "Перемещено в корзину", "Переміщено до кошика", "Moved to Recycle Bin"));
                 if (_photoList.Count == 0)
                 {
                     ExitPhotoMode(true);
@@ -1276,7 +1276,7 @@ namespace YaytsePlayer
             }
             else
             {
-                SendToast(_settings.lang == "en" ? "Failed to delete file" : "Не удалось удалить файл");
+                SendToast(SettingsStore.Tr(_settings.lang, "Не удалось удалить файл", "Не вдалося видалити файл", "Failed to delete file"));
             }
         }
 
@@ -1307,7 +1307,7 @@ namespace YaytsePlayer
             {
                 using (var dlg = new SaveFileDialog())
                 {
-                    dlg.Title = _settings.lang == "en" ? "Save resized image" : "Сохранить изменённое изображение";
+                    dlg.Title = SettingsStore.Tr(_settings.lang, "Сохранить изменённое изображение", "Зберегти змінене зображення", "Save resized image");
                     dlg.InitialDirectory = Path.GetDirectoryName(_photoPath);
                     string stem = Path.GetFileNameWithoutExtension(_photoPath);
                     dlg.FileName = stem + "_" + w + "x" + h + "." + fmt;
@@ -1324,7 +1324,7 @@ namespace YaytsePlayer
             bool ok = PhotoTools.ResizeAndSave(_photoPath, dst, w, h, fmt, quality, fallback);
             if (!ok)
             {
-                SendToast(_settings.lang == "en" ? "Failed to resize image" : "Не удалось изменить размер");
+                SendToast(SettingsStore.Tr(_settings.lang, "Не удалось изменить размер", "Не вдалося змінити розмір", "Failed to resize image"));
                 return;
             }
 
@@ -1333,7 +1333,7 @@ namespace YaytsePlayer
             if (overwrite)
             {
                 PushPhotoState();
-                SendToast((_settings.lang == "en" ? "Resized: " : "Размер изменён: ") + w + "×" + h);
+                SendToast(SettingsStore.Tr(_settings.lang, "Размер изменён: ", "Розмір змінено: ", "Resized: ") + w + "×" + h);
             }
             else
             {
@@ -1344,7 +1344,7 @@ namespace YaytsePlayer
                     _photoList.Insert(Math.Min(_photoList.Count, _photoIndex + 1), dst);
                     PushPhotoState();
                 }
-                SendToast((_settings.lang == "en" ? "Saved: " : "Сохранено: ") + Path.GetFileName(dst));
+                SendToast(SettingsStore.Tr(_settings.lang, "Сохранено: ", "Збережено: ", "Saved: ") + Path.GetFileName(dst));
             }
         }
 
@@ -1354,7 +1354,7 @@ namespace YaytsePlayer
             var rawBytes = DecodeDataUrl(dataUrl);
             if (rawBytes == null || rawBytes.Length == 0)
             {
-                SendToast(_settings.lang == "en" ? "Failed to export image" : "Не удалось сохранить изображение");
+                SendToast(SettingsStore.Tr(_settings.lang, "Не удалось сохранить изображение", "Не вдалося зберегти зображення", "Failed to export image"));
                 return;
             }
 
@@ -1368,7 +1368,7 @@ namespace YaytsePlayer
             {
                 using (var dlg = new SaveFileDialog())
                 {
-                    dlg.Title = _settings.lang == "en" ? "Save edited copy" : "Сохранить копию изображения";
+                    dlg.Title = SettingsStore.Tr(_settings.lang, "Сохранить копию изображения", "Зберегти копію зображення", "Save edited copy");
                     dlg.InitialDirectory = Path.GetDirectoryName(_photoPath);
                     string stem = Path.GetFileNameWithoutExtension(_photoPath);
                     dlg.FileName = stem + "_edited." + fmt;
@@ -1384,7 +1384,7 @@ namespace YaytsePlayer
             bool ok = PhotoTools.SaveDataUrlOrBytesAtomic(rawBytes, dst, fmt, quality > 0 ? quality : 92);
             if (!ok)
             {
-                SendToast(_settings.lang == "en" ? "Failed to save image" : "Не удалось сохранить файл");
+                SendToast(SettingsStore.Tr(_settings.lang, "Не удалось сохранить файл", "Не вдалося зберегти файл", "Failed to save image"));
                 return;
             }
 
@@ -1394,7 +1394,7 @@ namespace YaytsePlayer
             {
                 PushPhotoState();
                 PostJson(new { type = "photoAction", action = "editSaved" });
-                SendToast(_settings.lang == "en" ? "Changes saved" : "Изменения сохранены");
+                SendToast(SettingsStore.Tr(_settings.lang, "Изменения сохранены", "Зміни збережено", "Changes saved"));
             }
             else
             {
@@ -1406,7 +1406,7 @@ namespace YaytsePlayer
                 }
                 PushPhotoState();
                 PostJson(new { type = "photoAction", action = "editSaved" });
-                SendToast((_settings.lang == "en" ? "Saved copy: " : "Копия сохранена: ") + Path.GetFileName(dst));
+                SendToast(SettingsStore.Tr(_settings.lang, "Копия сохранена: ", "Копію збережено: ", "Saved copy: ") + Path.GetFileName(dst));
             }
         }
 
@@ -1487,7 +1487,7 @@ namespace YaytsePlayer
             if (subs.Count > 0 && files.Count == 0 && !_mpv.IsIdle)
             {
                 foreach (var s in subs) _mpv.AddSubtitleFile(s);
-                SendToast(_settings.lang == "en" ? "Subtitles loaded" : "Субтитры подключены");
+                SendToast(SettingsStore.Tr(_settings.lang, "Субтитры подключены", "Субтитри підключено", "Subtitles loaded"));
                 return;
             }
 
@@ -1570,7 +1570,7 @@ namespace YaytsePlayer
             var entry = _playlist[index];
             if (!File.Exists(entry.path))
             {
-                SendToast(_settings.lang == "en" ? "File not found" : "Файл не найден");
+                SendToast(SettingsStore.Tr(_settings.lang, "Файл не найден", "Файл не знайдено", "File not found"));
                 return;
             }
 
@@ -1654,12 +1654,12 @@ namespace YaytsePlayer
                         OpenPaths(new[] { siblings[(index + delta + siblings.Count) % siblings.Count] }, true);
                         return;
                     }
-                    SendToast(_settings.lang == "en" ? "No other files in this folder" : "В папке нет других файлов этого типа");
+                    SendToast(SettingsStore.Tr(_settings.lang, "В папке нет других файлов этого типа", "У теці немає інших файлів цього типу", "No other files in this folder"));
                 }
                 catch (Exception ex)
                 {
                     Program.LogError("PlayRelative", ex);
-                    SendToast(_settings.lang == "en" ? "Cannot read folder" : "Не удалось прочитать папку");
+                    SendToast(SettingsStore.Tr(_settings.lang, "Не удалось прочитать папку", "Не вдалося прочитати теку", "Cannot read folder"));
                 }
                 return;
             }
@@ -1675,7 +1675,7 @@ namespace YaytsePlayer
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = _settings.lang == "en" ? "Open media files" : "Открыть видео, аудио или фото";
+                dlg.Title = SettingsStore.Tr(_settings.lang, "Открыть видео, аудио или фото", "Відкрити відео, аудіо або фото", "Open media files");
                 dlg.Multiselect = true;
                 dlg.Filter =
                     "Все медиафайлы|*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.wmv;*.mpg;*.mpeg;*.m4v;*.ts;*.m2ts;*.vob;*.3gp;*.ogv;*.mp3;*.flac;*.wav;*.ogg;*.opus;*.aac;*.m4a;*.wma;*.alac;*.ape;*.ac3;*.dts;*.aiff;*.mka;*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.tif;*.tiff;*.ico;*.avif;*.heic;*.heif;*.svg;*.arw;*.psd|" +
@@ -1692,7 +1692,7 @@ namespace YaytsePlayer
         {
             using (var dlg = new FolderBrowserDialog())
             {
-                dlg.Description = _settings.lang == "en" ? "Choose a folder with media files" : "Выбери папку с видео или музыкой";
+                dlg.Description = SettingsStore.Tr(_settings.lang, "Выбери папку с видео или музыкой", "Обери теку з відео або музикою", "Choose a folder with media files");
                 if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
                     OpenPaths(new[] { dlg.SelectedPath }, true);
             }
@@ -1702,12 +1702,12 @@ namespace YaytsePlayer
         {
             using (var dlg = new OpenFileDialog())
             {
-                dlg.Title = _settings.lang == "en" ? "Load subtitle file" : "Выбрать файл субтитров";
+                dlg.Title = SettingsStore.Tr(_settings.lang, "Выбрать файл субтитров", "Обрати файл субтитрів", "Load subtitle file");
                 dlg.Filter = "Субтитры|*.srt;*.ass;*.ssa;*.vtt;*.sub;*.idx;*.lrc|Все файлы (*.*)|*.*";
                 if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && File.Exists(dlg.FileName))
                 {
                     _mpv.AddSubtitleFile(dlg.FileName);
-                    SendToast(_settings.lang == "en" ? "Subtitles loaded" : "Субтитры подключены");
+                    SendToast(SettingsStore.Tr(_settings.lang, "Субтитры подключены", "Субтитри підключено", "Subtitles loaded"));
                 }
             }
         }
@@ -1717,7 +1717,7 @@ namespace YaytsePlayer
             using (var dlg = new FolderBrowserDialog())
             {
                 dlg.SelectedPath = _settings.screenshotDir;
-                dlg.Description = _settings.lang == "en" ? "Choose folder for screenshots" : "Выбери папку для снимков экрана";
+                dlg.Description = SettingsStore.Tr(_settings.lang, "Выбери папку для снимков экрана", "Обери теку для знімків екрана", "Choose folder for screenshots");
                 if (dlg.ShowDialog(DialogOwner()) == DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
                 {
                     _settings.screenshotDir = dlg.SelectedPath;
@@ -1786,7 +1786,9 @@ namespace YaytsePlayer
             TopMost = _settings.alwaysOnTop;
             if (_overlay != null && !_overlay.IsDisposed) _overlay.TopMost = _settings.alwaysOnTop;
             SettingsStore.Save(_settings);
-            _mpv.ShowOsd(_settings.alwaysOnTop ? "Поверх всех окон: вкл." : "Поверх всех окон: выкл.", 1200);
+            _mpv.ShowOsd(_settings.alwaysOnTop
+                ? SettingsStore.Tr(_settings.lang, "Поверх всех окон: вкл.", "Поверх усіх вікон: увімк.", "Always on top: on")
+                : SettingsStore.Tr(_settings.lang, "Поверх всех окон: выкл.", "Поверх усіх вікон: вимк.", "Always on top: off"), 1200);
             PushSettings();
         }
 
@@ -1795,15 +1797,15 @@ namespace YaytsePlayer
             var file = _mpv.TakeScreenshot(_settings);
             if (file == null)
             {
-                SendToast(_settings.lang == "en" ? "Could not save screenshot" : "Не удалось сохранить снимок");
+                SendToast(SettingsStore.Tr(_settings.lang, "Не удалось сохранить снимок", "Не вдалося зберегти знімок", "Could not save screenshot"));
                 return;
             }
             PostJson(new
             {
                 type = "toast",
-                text = (_settings.lang == "en" ? "Saved: " : "Снимок: ") + Path.GetFileName(file),
+                text = SettingsStore.Tr(_settings.lang, "Снимок: ", "Знімок: ", "Saved: ") + Path.GetFileName(file),
                 action = "openScreenshotDir",
-                actionLabel = _settings.lang == "en" ? "Open folder" : "Открыть папку"
+                actionLabel = SettingsStore.Tr(_settings.lang, "Открыть папку", "Відкрити теку", "Open folder")
             });
         }
 
@@ -1942,7 +1944,7 @@ namespace YaytsePlayer
             catch (Exception ex)
             {
                 Program.LogError("OpenTube", ex);
-                SendToast(_settings.lang == "en" ? "Could not open Yaytsatube" : "Не удалось открыть Яйцатюб");
+                SendToast(SettingsStore.Tr(_settings.lang, "Не удалось открыть Яйцатюб", "Не вдалося відкрити Яйцатюб", "Could not open Yaytsatube"));
                 PushTubeStatus();
             }
         }
@@ -2277,7 +2279,7 @@ namespace YaytsePlayer
                     ApplyNativeTitlebarTheme(t);
                     break;
                 case "lang":
-                    _settings.lang = Convert.ToString(val) == "en" ? "en" : "ru";
+                    _settings.lang = SettingsStore.NormalizeLang(Convert.ToString(val));
                     break;
                 case "pitchCorrection":
                     _settings.pitchCorrection = Convert.ToBoolean(val);

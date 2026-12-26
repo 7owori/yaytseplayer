@@ -934,7 +934,7 @@ namespace YaytsePlayer
             for (int i = 1; File.Exists(full); i++)
                 full = Path.Combine(_screenshotDir, stem + "_" + i + ext);
             if (Command("screenshot-to-file", full, "subtitles") < 0 || !File.Exists(full)) return null;
-            ShowOsd((settings.lang == "en" ? "Saved: " : "Снимок: ") + Path.GetFileName(full), 1600);
+            ShowOsd(SettingsStore.Tr(settings.lang, "Снимок: ", "Знімок: ", "Saved: ") + Path.GetFileName(full), 1600);
             return full;
         }
 
