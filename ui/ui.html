@@ -274,13 +274,21 @@ html[data-theme=light] #histWrap{background:rgba(0,0,0,.06)}
   flex:none;display:flex;align-items:center;gap:6px;
   padding:12px 12px 10px;border-bottom:1px solid var(--line);
 }
-.drawerTabs{display:flex;gap:3px;flex:1;padding:3px;border-radius:999px;background:var(--well)}
+.drawerTabs{position:relative;display:flex;gap:3px;flex:1;padding:3px;border-radius:999px;background:var(--well)}
+.tabThumb{
+  position:absolute;top:3px;bottom:3px;left:0;border-radius:999px;pointer-events:none;z-index:0;opacity:0;
+  background:var(--monoSoft);box-shadow:inset 0 0 0 1px rgba(var(--tint),.14);
+  will-change:transform,width;
+  transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),opacity .14s ease;
+}
+.drawerTabs.noAnim .tabThumb{transition:none}
 .dtab{
+  position:relative;z-index:1;
   flex:1;padding:6px 8px;border-radius:999px;font:500 12.5px var(--sans);color:var(--muted);
-  transition:background .14s,color .14s;text-align:center;
+  background:transparent;transition:color .22s ease;text-align:center;
 }
 .dtab:hover{color:var(--ink)}
-.dtab.on{background:var(--monoSoft);color:var(--title);box-shadow:inset 0 0 0 1px rgba(var(--tint),.14)}
+.dtab.on{color:var(--title)}
 #sideDrawer:not(.photoSettings) .photoOnly,
 #sideDrawer.photoSettings .playbackOnly{display:none}
 .photoSettings .drawerHead{padding:16px 16px 13px}
@@ -323,14 +331,23 @@ html[data-theme=light] #histWrap{background:rgba(0,0,0,.06)}
   font:11.5px var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   padding:6px 11px;border-radius:10px;background:var(--well);box-shadow:var(--edge);
 }
-.pill{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--well)}
+.pill{position:relative;display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--well)}
+.pillThumb{
+  position:absolute;top:3px;bottom:3px;left:0;border-radius:999px;
+  background:var(--monoFill);pointer-events:none;z-index:0;opacity:0;
+  will-change:transform,width;
+  transition:transform .28s cubic-bezier(.22,1,.36,1),width .28s cubic-bezier(.22,1,.36,1),opacity .14s ease,background .18s ease;
+}
+.pill.noAnim .pillThumb{transition:none}
 .pill button{
+  position:relative;z-index:1;
   display:grid;place-items:center;min-width:34px;height:26px;padding:0 10px;border-radius:999px;
-  font:600 12px var(--sans);color:var(--dim);transition:background .14s,color .14s;
+  font:600 12px var(--sans);color:var(--dim);background:transparent;transition:color .22s ease;
 }
 .pill button:hover{color:var(--ink)}
-.pill button[aria-pressed=true]{color:var(--monoOnFill);background:var(--monoFill)}
+.pill button[aria-pressed=true]{color:var(--monoOnFill)}
 .pill svg{width:14px;height:14px}
+@media (prefers-reduced-motion:reduce){.pillThumb,.tabThumb{transition:none}}
 
 .toggle{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:2px 0;font-size:13.5px;color:var(--ink)}
 .toggle:hover{color:var(--title)}
@@ -1342,7 +1359,7 @@ body.booting #bottomScrim{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.7 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.8 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1670,7 +1687,7 @@ let S = {
   hideVolumeSlider: false,
   autoHideControls: true, repeatVideo: true, screenshotFormat: 'png', screenshotJpegQuality: 90, screenshotPngCompression: 7, hotkeys: {}
 };
-let appVersion = '1.8.7';
+let appVersion = '1.8.8';
 let U = { state: 'idle', ver: '', currentVer: appVersion, progress: -1, error: '', autoReady: false };
 let tube = { state: 'idle' };
 let updHoldUntil = 0;
@@ -1873,6 +1890,8 @@ function applyLang() {
   if (typeof buildRatioGrid === 'function') buildRatioGrid();
   renderUpdate(U, true);
   renderTube();
+  syncDrawerTabsThumb(false);
+  syncAllPills(false);
 }
 
 function fmtTime(sec) {
@@ -2179,6 +2198,7 @@ function setTheme(theme, ev) {
 }
 function setSetting(key, value) {
   S[key] = value;
+  if (key === 'lang') applyLang();
   renderSettings();
   send('setSetting', { key, value });
 }
@@ -2190,12 +2210,48 @@ function cycleLoop() {
   setSetting('loopMode', order[(order.indexOf(S.loopMode) + 1) % order.length]);
 }
 
+function syncSegThumb(container, thumbCls, activeSel, instant) {
+  if (!container) return;
+  let thumb = container.querySelector(':scope > .' + thumbCls);
+  if (!thumb) {
+    thumb = document.createElement('i');
+    thumb.className = thumbCls;
+    thumb.setAttribute('aria-hidden', 'true');
+    container.prepend(thumb);
+  }
+  const active = container.querySelector(activeSel);
+  if (!active || active.offsetWidth === 0) {
+    thumb.style.opacity = '0';
+    return;
+  }
+  const firstRun = !container.dataset.thumbInit;
+  if (instant || firstRun) container.classList.add('noAnim');
+  thumb.style.width = active.offsetWidth + 'px';
+  thumb.style.transform = `translateX(${active.offsetLeft}px)`;
+  thumb.style.opacity = '1';
+  if (instant || firstRun) {
+    container.dataset.thumbInit = '1';
+    void thumb.offsetWidth;
+    container.classList.remove('noAnim');
+  }
+}
+function syncPillThumb(pill, instant) {
+  syncSegThumb(pill, 'pillThumb', 'button[aria-pressed="true"]', instant);
+}
+function syncAllPills(instant) {
+  document.querySelectorAll('.pill').forEach(p => syncPillThumb(p, instant));
+}
+function syncDrawerTabsThumb(instant) {
+  syncSegThumb(document.querySelector('.drawerTabs'), 'tabThumb', '.dtab.on', instant);
+}
+
 /* ===== Smooth Sliding Right Settings Drawer & Info/Histogram Drawer ===== */
 function openDrawer(tab) {
   if (PH.active) tab = 'settings';
   if (infoOpen) closeInfo();
   if (photoEditOpen) closePhotoEdit();
   cancelKeyCapture();
+  const wasOpen = !!activeDrawer;
   if (tab === 'settings') send('tubeStatus');
   activeDrawer = tab;
   $('sideDrawer').classList.add('open');
@@ -2203,6 +2259,8 @@ function openDrawer(tab) {
   document.querySelectorAll('.dtab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   $('btnSettings').setAttribute('aria-pressed', 'true');
   if ($('pSettingsBtn')) $('pSettingsBtn').setAttribute('aria-pressed', 'true');
+  syncDrawerTabsThumb(!wasOpen);
+  if (tab === 'settings') syncAllPills(!wasOpen);
   wakeUi();
 }
 function closeDrawer() {
@@ -2611,6 +2669,7 @@ function renderSettings() {
   $('shotDirVal').title = S.screenshotDir || '';
   renderLoopBtn();
   renderRecent();
+  syncAllPills(false);
 }
 
 function renderUpdate(u, force) {
@@ -4243,6 +4302,7 @@ function openResizeModal() {
   const ext = ((PH.current?.format) || 'png').toLowerCase();
   setResizeFmt((ext === 'jpg' || ext === 'jpeg' || ext === 'jfif') ? 'jpg' : (ext === 'bmp' ? 'bmp' : 'png'));
   $('resizeModalBackdrop').hidden = false;
+  syncPillThumb($('rzFmtSeg'), true);
   send('inputFocus', { focused: true });
   $('rzW').focus();
   $('rzW').select();
@@ -4262,6 +4322,7 @@ function toggleResizeLock() {
 function setResizeFmt(f) {
   rzFmt = f;
   document.querySelectorAll('#rzFmtSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === f));
+  syncPillThumb($('rzFmtSeg'), false);
   $('rzQualWrap').hidden = f !== 'jpg';
 }
 
