@@ -1341,7 +1341,7 @@ body.booting #bottomScrim{display:none!important}
         <span data-i18n="version">Версия</span>
         <button class="updBtn" id="updBtn" onclick="updClick()" data-i18n="checkUpd">Проверить обновления</button>
       </div>
-      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.5 · by owori</div>
+      <div class="verSub" id="vVer">ЯйцеПлеер 1.8.6 · by owori</div>
       <div class="updErr" id="updErr" hidden>
         <span data-i18n="updErrHint">Не удалось проверить или скачать обновление. Проверь интернет.</span>
         <code id="updErrText"></code>
@@ -1669,7 +1669,7 @@ let S = {
   hideVolumeSlider: false,
   autoHideControls: true, repeatVideo: true, screenshotFormat: 'png', screenshotJpegQuality: 90, screenshotPngCompression: 7, hotkeys: {}
 };
-let appVersion = '1.8.5';
+let appVersion = '1.8.6';
 let U = { state: 'idle', ver: '', currentVer: appVersion, progress: -1, error: '', autoReady: false };
 let tube = { state: 'idle' };
 let updHoldUntil = 0;
@@ -2258,7 +2258,7 @@ function renderInfoPanel() {
 
 /* ===== Rendering State ===== */
 function renderState() {
-  const playingMedia = !P.idle;
+  const playingMedia = !P.idle || !!P.path;
   if (playingMedia) {
     openingMedia = false;
     clearTimeout(openingFallbackTimer);

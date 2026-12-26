@@ -170,6 +170,8 @@ namespace YaytsePlayer
         private Rectangle _lastOverlayRect = Rectangle.Empty;
         private Size _sizeBeforeMove = Size.Empty;
         private volatile bool _pipeRunning = false;
+        private readonly object _pipeQueueLock = new object();
+        private readonly Queue<List<string>> _pendingPipeBatches = new Queue<List<string>>();
 
         private FormBorderStyle _prevBorder;
         private FormWindowState _prevWindowState;
@@ -245,6 +247,7 @@ namespace YaytsePlayer
                 Width = 560;
                 Height = 410;
                 _isCompactAudio = true;
+                _wasAudioOnly = true;
                 if (_audioIcon != null) Icon = _audioIcon;
             }
 
@@ -271,6 +274,9 @@ namespace YaytsePlayer
             };
 
             Application.AddMessageFilter(this);
+
+            // Start single-instance pipe server immediately so rapid consecutive file opens never spawn a second window
+            StartSingleInstancePipeServer();
 
             Load += PlayerForm_Load;
             FormClosing += PlayerForm_FormClosing;
@@ -511,9 +517,9 @@ namespace YaytsePlayer
                 var valid = _startupArgs.Where(p => File.Exists(p) || Directory.Exists(p)).ToArray();
                 if (valid.Length > 0) OpenPaths(valid, true);
             }
+            DrainPendingPipeBatches();
 
             await InitWebViewAsync();
-            StartSingleInstancePipeServer();
             StartHistogramThread();
             _updater.StartWatcher();
 
@@ -588,64 +594,126 @@ namespace YaytsePlayer
 
         private void StartSingleInstancePipeServer()
         {
+            if (_pipeRunning) return;
             _pipeRunning = true;
-            var t = new Thread((ThreadStart)delegate
+            // Two concurrent listener threads with MaxAllowedServerInstances guarantee zero pipe-busy gap
+            // even when Windows launches multiple processes simultaneously for consecutive/multi-selected files.
+            for (int w = 0; w < 2; w++)
             {
-                while (_pipeRunning)
+                var t = new Thread((ThreadStart)delegate
                 {
-                    try
+                    while (_pipeRunning)
                     {
-                        using (var server = new NamedPipeServerStream(Program.PipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.None))
+                        NamedPipeServerStream server = null;
+                        try
                         {
+                            server = new NamedPipeServerStream(
+                                Program.PipeName,
+                                PipeDirection.In,
+                                NamedPipeServerStream.MaxAllowedServerInstances,
+                                PipeTransmissionMode.Byte,
+                                PipeOptions.None);
                             server.WaitForConnection();
-                            if (!_pipeRunning) break;
-                            var lines = new List<string>();
-                            using (var sr = new StreamReader(server, Encoding.UTF8))
+                            if (!_pipeRunning)
                             {
-                                string line;
-                                while ((line = sr.ReadLine()) != null)
-                                    if (!string.IsNullOrWhiteSpace(line)) lines.Add(line);
+                                try { server.Dispose(); } catch { }
+                                break;
                             }
-                            if (!IsDisposed && IsHandleCreated)
+                            var accepted = server;
+                            server = null;
+                            ThreadPool.QueueUserWorkItem(delegate
                             {
-                                BeginInvoke((Action)delegate
+                                try
                                 {
-                                    if (WindowState == FormWindowState.Minimized)
-                                        WindowState = FormWindowState.Normal;
-                                    Activate();
-                                    TopMost = true;
-                                    TopMost = _settings.alwaysOnTop;
-                                    SyncOverlayBounds();
-                                    double pipeSeek = 0;
-                                    var pipePaths = new List<string>();
-                                    foreach (var l in lines)
+                                    var lines = new List<string>();
+                                    using (accepted)
+                                    using (var sr = new StreamReader(accepted, Encoding.UTF8))
                                     {
-                                        if (l == "__ACTIVATE__") continue;
-                                        if (l.StartsWith("--seek=", StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            double sec;
-                                            if (double.TryParse(l.Substring("--seek=".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out sec) && sec > 0)
-                                                pipeSeek = sec;
-                                            continue;
-                                        }
-                                        if (File.Exists(l) || Directory.Exists(l)) pipePaths.Add(l);
+                                        string line;
+                                        while ((line = sr.ReadLine()) != null)
+                                            if (!string.IsNullOrWhiteSpace(line)) lines.Add(line);
                                     }
-                                    if (pipeSeek > 0) _pendingStartSeek = pipeSeek;
-                                    if (pipePaths.Count > 0) OpenPaths(pipePaths, true);
-                                });
-                            }
+                                    EnqueueOrHandlePipeLines(lines);
+                                }
+                                catch { }
+                            });
+                        }
+                        catch
+                        {
+                            try { if (server != null) server.Dispose(); } catch { }
+                            if (!_pipeRunning) break;
+                            Thread.Sleep(50);
                         }
                     }
-                    catch
-                    {
-                        if (!_pipeRunning) break;
-                        Thread.Sleep(250);
-                    }
+                });
+                t.IsBackground = true;
+                t.Name = "SingleInstancePipe-" + w;
+                t.Start();
+            }
+        }
+
+        private void EnqueueOrHandlePipeLines(List<string> lines)
+        {
+            if (_closing || IsDisposed) return;
+            if (!IsHandleCreated || !_mpvReady)
+            {
+                lock (_pipeQueueLock) _pendingPipeBatches.Enqueue(lines);
+                return;
+            }
+            try
+            {
+                BeginInvoke((Action)delegate { HandleIncomingPipeLines(lines); });
+            }
+            catch { }
+        }
+
+        private void DrainPendingPipeBatches()
+        {
+            if (_closing || IsDisposed || !_mpvReady) return;
+            List<List<string>> batches = null;
+            lock (_pipeQueueLock)
+            {
+                if (_pendingPipeBatches.Count > 0)
+                {
+                    batches = new List<List<string>>(_pendingPipeBatches);
+                    _pendingPipeBatches.Clear();
                 }
-            });
-            t.IsBackground = true;
-            t.Name = "SingleInstancePipe";
-            t.Start();
+            }
+            if (batches != null)
+            {
+                foreach (var b in batches) HandleIncomingPipeLines(b);
+            }
+        }
+
+        private void HandleIncomingPipeLines(List<string> lines)
+        {
+            if (_closing || IsDisposed) return;
+            if (WindowState == FormWindowState.Minimized)
+                WindowState = FormWindowState.Normal;
+            bool alreadyForeground = Form.ActiveForm == this || (_overlay != null && Form.ActiveForm == _overlay);
+            if (!alreadyForeground)
+            {
+                Activate();
+                TopMost = true;
+                TopMost = _settings.alwaysOnTop;
+            }
+            SyncOverlayBounds();
+            double pipeSeek = 0;
+            var pipePaths = new List<string>();
+            foreach (var l in lines)
+            {
+                if (l == "__ACTIVATE__") continue;
+                if (l.StartsWith("--seek=", StringComparison.OrdinalIgnoreCase))
+                {
+                    double sec;
+                    if (double.TryParse(l.Substring("--seek=".Length), NumberStyles.Float, CultureInfo.InvariantCulture, out sec) && sec > 0)
+                        pipeSeek = sec;
+                    continue;
+                }
+                if (File.Exists(l) || Directory.Exists(l)) pipePaths.Add(l);
+            }
+            if (pipeSeek > 0) _pendingStartSeek = pipeSeek;
+            if (pipePaths.Count > 0) OpenPaths(pipePaths, true);
         }
 
         private async Task InitWebViewAsync()
@@ -1522,6 +1590,10 @@ namespace YaytsePlayer
 
             _mpv.LoadFile(entry.path, resumeAt);
             Text = entry.name + " — ЯйцеПлеер";
+            if (entry.isAudio && _audioIcon != null && Icon != _audioIcon)
+                Icon = _audioIcon;
+            else if (!entry.isAudio && _videoIcon != null && Icon != _videoIcon)
+                Icon = _videoIcon;
             PushPlaylist();
             QueueUiPush();
         }
@@ -2279,16 +2351,47 @@ namespace YaytsePlayer
             catch { }
         }
 
+        private void ResizeWindowCleanly(Size newSize, bool recenter)
+        {
+            OverlayForm.SetTransitionsDisabled(Handle, true);
+            try
+            {
+                if (recenter)
+                {
+                    var cx = Left + Width / 2;
+                    var cy = Top + Height / 2;
+                    Size = newSize;
+                    var wa = Screen.FromControl(this).WorkingArea;
+                    Location = new Point(
+                        Math.Max(wa.Left, Math.Min(wa.Right - Width, cx - Width / 2)),
+                        Math.Max(wa.Top, Math.Min(wa.Bottom - Height, cy - Height / 2))
+                    );
+                }
+                else
+                {
+                    Size = newSize;
+                }
+                SyncOverlayBounds(true);
+            }
+            finally
+            {
+                OverlayForm.SetTransitionsDisabled(Handle, false);
+            }
+        }
+
         private void UpdateAudioMode(MpvStateSnapshot snap)
         {
             string ext = Path.GetExtension(snap.path ?? "") ?? "";
+            bool hasActivePath = !string.IsNullOrEmpty(snap.path);
+            bool trulyIdle = snap.idle && !hasActivePath;
             bool knownVideoFile = VideoExts.Contains(ext);
             bool knownAudioFile = AudioExts.Contains(ext);
 
-            // Never enter compact audio mode transiently while switching between video files!
-            bool isAudio = !snap.idle && !snap.hasVideo && !snap.hasVideoTrack && !knownVideoFile
-                && (knownAudioFile || (snap.fileLoaded && snap.hasAudio));
-            bool isVideo = !snap.idle && (snap.hasVideo || snap.hasVideoTrack || knownVideoFile);
+            // Never drop compact audio mode during transient idle between consecutive audio files,
+            // and never enter compact audio mode transiently while switching between video files!
+            bool isAudio = !trulyIdle && !snap.hasVideo && !snap.hasVideoTrack && !knownVideoFile
+                && (knownAudioFile || (!snap.idle && snap.fileLoaded && snap.hasAudio));
+            bool isVideo = !trulyIdle && (snap.hasVideo || snap.hasVideoTrack || knownVideoFile);
 
             // Dynamic window/taskbar icon (Fried Egg + Note for Audio, Fried Egg + Play for Video/Home!)
             if (isAudio && _audioIcon != null && Icon != _audioIcon)
@@ -2316,16 +2419,8 @@ namespace YaytsePlayer
                 {
                     if (WindowState == FormWindowState.Normal && Width >= 640) _savedVideoSize = Size;
                     if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
-                    var cx = Left + Width / 2;
-                    var cy = Top + Height / 2;
                     _isCompactAudio = true;
-                    Size = new Size(560, 410);
-                    var wa = Screen.FromControl(this).WorkingArea;
-                    Location = new Point(
-                        Math.Max(wa.Left, Math.Min(wa.Right - Width, cx - Width / 2)),
-                        Math.Max(wa.Top, Math.Min(wa.Bottom - Height, cy - Height / 2))
-                    );
-                    SyncOverlayBounds(true);
+                    ResizeWindowCleanly(new Size(560, 410), true);
                 }
             }
             else if (isVideo)
@@ -2334,25 +2429,16 @@ namespace YaytsePlayer
                 if (_isCompactAudio && !_isFullscreen)
                 {
                     _isCompactAudio = false;
-                    var cx = Left + Width / 2;
-                    var cy = Top + Height / 2;
-                    Size = _savedVideoSize;
-                    var wa = Screen.FromControl(this).WorkingArea;
-                    Location = new Point(
-                        Math.Max(wa.Left, Math.Min(wa.Right - Width, cx - Width / 2)),
-                        Math.Max(wa.Top, Math.Min(wa.Bottom - Height, cy - Height / 2))
-                    );
-                    SyncOverlayBounds(true);
+                    ResizeWindowCleanly(_savedVideoSize, true);
                 }
             }
-            else if (snap.idle && _wasAudioOnly)
+            else if (trulyIdle && _wasAudioOnly)
             {
                 _wasAudioOnly = false;
                 if (_isCompactAudio && !_isFullscreen)
                 {
                     _isCompactAudio = false;
-                    Size = _savedVideoSize;
-                    SyncOverlayBounds(true);
+                    ResizeWindowCleanly(_savedVideoSize, false);
                 }
             }
         }

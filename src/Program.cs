@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Reflection;
@@ -21,31 +22,37 @@ namespace YaytsePlayer
         [DllImport("user32.dll")]
         private static extern bool SetProcessDPIAware();
 
-        private static bool TryForwardToRunningInstance(string[] args)
+        private static bool TryForwardToRunningInstance(string[] args, int maxWaitMs)
         {
-            try
+            var sw = Stopwatch.StartNew();
+            while (true)
             {
-                using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                try
                 {
-                    client.Connect(600);
-                    using (var sw = new StreamWriter(client, Encoding.UTF8))
+                    using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
                     {
-                        if (args != null && args.Length > 0)
+                        client.Connect(250);
+                        using (var swOut = new StreamWriter(client, Encoding.UTF8))
                         {
-                            foreach (var a in args) sw.WriteLine(a);
+                            if (args != null && args.Length > 0)
+                            {
+                                foreach (var a in args) swOut.WriteLine(a);
+                            }
+                            else
+                            {
+                                swOut.WriteLine("__ACTIVATE__");
+                            }
+                            swOut.Flush();
                         }
-                        else
-                        {
-                            sw.WriteLine("__ACTIVATE__");
-                        }
-                        sw.Flush();
+                        return true;
                     }
-                    return true;
                 }
-            }
-            catch
-            {
-                return false;
+                catch
+                {
+                    if (sw.ElapsedMilliseconds >= maxWaitMs)
+                        return false;
+                    Thread.Sleep(35);
+                }
             }
         }
 
@@ -98,8 +105,18 @@ namespace YaytsePlayer
             {
                 if (!createdNew)
                 {
-                    if (TryForwardToRunningInstance(args))
+                    if (TryForwardToRunningInstance(args, 4500))
                         return;
+
+                    // Only launch a fresh window if the previous owner actually exited and released the mutex
+                    bool acquired = false;
+                    try { acquired = mutex.WaitOne(200); }
+                    catch (AbandonedMutexException) { acquired = true; }
+                    if (!acquired)
+                    {
+                        TryForwardToRunningInstance(args, 1500);
+                        return;
+                    }
                 }
 
                 Application.EnableVisualStyles();

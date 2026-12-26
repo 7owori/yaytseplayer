@@ -218,6 +218,8 @@ namespace YaytsePlayer
         private bool _cHasVideoTrack = false;
         private bool _cHasAudio = false;
         private volatile bool _fileLoadedForCurrent = false;
+        private volatile bool _loadingNewFile = false;
+        private int _loadingNewFileUntilTick = 0;
         private bool _cSubVisible = true;
         private string _cTrackListJson = "[]";
         private string _cChapterListJson = "[]";
@@ -542,6 +544,8 @@ namespace YaytsePlayer
         public void LoadFile(string filePath, double startSeconds)
         {
             CurrentPath = filePath ?? "";
+            _loadingNewFile = !string.IsNullOrEmpty(CurrentPath);
+            _loadingNewFileUntilTick = unchecked(Environment.TickCount + 2500);
             IsIdle = false;
             // Stop marks the cache paused even when mpv's pause property stays false.
             IsPaused = false;
@@ -557,6 +561,7 @@ namespace YaytsePlayer
         public void Stop()
         {
             Command("stop");
+            _loadingNewFile = false;
             CurrentPath = "";
             TimePos = 0;
             Duration = 0;
@@ -1334,10 +1339,12 @@ namespace YaytsePlayer
                         _running = false;
                         break;
                     case MPV_EVENT_START_FILE:
+                        _loadingNewFile = false;
                         IsIdle = false;
                         RaiseStateChanged();
                         break;
                     case MPV_EVENT_FILE_LOADED:
+                        _loadingNewFile = false;
                         IsIdle = false;
                         IsPaused = GetProperty("pause") == "yes";
                         _eofFiredForCurrent = false;
@@ -1384,6 +1391,8 @@ namespace YaytsePlayer
                             var ef = (MpvEventEndFile)Marshal.PtrToStructure(ev.data, typeof(MpvEventEndFile));
                             reason = ef.reason;
                         }
+                        if (reason == 4)
+                            _loadingNewFile = false;
                         if (reason == 0 && !_eofFiredForCurrent)
                         {
                             _eofFiredForCurrent = true;
@@ -1472,7 +1481,12 @@ namespace YaytsePlayer
                     RaiseStateChanged();
                     break;
                 case 8:
-                    IsIdle = Marshal.ReadInt32(prop.data) != 0;
+                    bool mpvIdle = Marshal.ReadInt32(prop.data) != 0;
+                    // Ignore transient idle-active=true fired by libmpv while replacing an active file
+                    if (mpvIdle && _loadingNewFile && unchecked(_loadingNewFileUntilTick - Environment.TickCount) > 0)
+                        break;
+                    if (!mpvIdle) _loadingNewFile = false;
+                    IsIdle = mpvIdle;
                     RaiseStateChanged();
                     break;
                 case 9:
